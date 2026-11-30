@@ -1,7 +1,17 @@
 name: Station Desk milestone
 
+# Pull requests build, test, and package without publishing. A push to main
+# does the same and then publishes the release for the app's current version.
 on:
   push:
+    branches: [main]
+    paths:
+      - 'station-desk/**'
+      - '!station-desk/**/*.md'
+      - 'feed/**'
+      - '!feed/**/*.md'
+      - '.github/workflows/station-desk.yml'
+  pull_request:
     branches: [main]
     paths:
       - 'station-desk/**'
@@ -15,7 +25,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: station-desk-milestone
+  group: station-desk-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +40,19 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
+      - name: Read and check the release version
+        shell: bash
+        run: |
+          app=station-desk/Source/StationApplication.h
+          version="$(sed -n 's/.*getApplicationVersion() override {return "\([0-9][0-9.]*\)";}.*/\1/p' "$app")"
+          if [ -z "$version" ]; then echo "::error file=$app::Could not read the app version"; exit 1; fi
+          check() { grep -qF -- "$2" "$1" || { echo "::error file=$1::Expected '$2' for version $version"; exit 1; }; }
+          check "$app" "Station Desk $version\""
+          check station-desk/upstream.patch "VERSION \"$version\""
+          check station-desk/scripts/package-dmg.sh "Station-Desk-$version-universal.dmg"
+          check station-desk/RELEASE-NOTES.md "## Station Desk $version"
+          echo "STATION_VERSION=$version" >> "$GITHUB_ENV"
+          mkdir -p .build
       - name: Build tools
         shell: bash
         run: |
@@ -38,37 +61,68 @@ jobs:
           echo "STATION_CMAKE=$RUNNER_TEMP/station-tools/bin/cmake" >> "$GITHUB_ENV"
           if ! command -v ffmpeg >/dev/null; then brew install ffmpeg; fi
       - name: Hosted feed checks
-        run: node --test feed/worker.test.mjs
+        shell: bash
+        run: node --test feed/worker.test.mjs 2>&1 | tee .build/ci-feed.log
       - name: Build isolated app tests for both architectures
+        shell: bash
         env:
           STATION_DESK_TESTS: 'ON'
-        run: bash station-desk/scripts/build.sh
+        run: bash station-desk/scripts/build.sh 2>&1 | tee .build/ci-build-tests.log
       - name: Audio, queue, persistence, and native window checks
+        shell: bash
         run: |
           python3 .build/source/tests/run_tests.py --no-build \
             --build-dir .build/native --ffmpeg "$(command -v ffmpeg)" \
-            --results .build/test-results
+            --results .build/test-results 2>&1 | tee .build/ci-tests.log
           python3 station-desk/tests/evaluate_playlist_tests.py > .build/playlist-evaluation.log
       - name: Build release without test entry points
+        shell: bash
         env:
           STATION_DESK_TESTS: 'OFF'
         run: |
-          bash station-desk/scripts/build.sh
+          bash station-desk/scripts/build.sh 2>&1 | tee .build/ci-build-release.log
           lipo '.build/native/SonoBus_artefacts/Release/Standalone/Station Desk.app/Contents/MacOS/Station Desk' -verify_arch arm64 x86_64
       - name: Package and verify DMG
+        shell: bash
         run: |
           bash station-desk/scripts/package-dmg.sh \
-            '.build/native/SonoBus_artefacts/Release/Standalone/Station Desk.app' .build/releases
+            '.build/native/SonoBus_artefacts/Release/Standalone/Station Desk.app' .build/releases 2>&1 | tee .build/ci-package.log
       - name: Publish milestone installer
+        if: github.event_name != 'pull_request'
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "station-desk-0.2.3" \
-            .build/releases/Station-Desk-0.2.3-universal.dmg \
-            .build/releases/Station-Desk-0.2.3-universal.dmg.sha256 \
+          tag="station-desk-$STATION_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::Release $tag already exists, so nothing was published. Increase the app version to publish a new release."
+            exit 0
+          fi
+          gh release create "$tag" \
+            ".build/releases/Station-Desk-$STATION_VERSION-universal.dmg" \
+            ".build/releases/Station-Desk-$STATION_VERSION-universal.dmg.sha256" \
             --target "$GITHUB_SHA" --latest \
-            --title "Station Desk 0.2.3" \
+            --title "Station Desk $STATION_VERSION" \
             --notes-file station-desk/RELEASE-NOTES.md
+      # Put the first error lines on the run summary, so a failure can be
+      # diagnosed without downloading the full log.
+      - name: Show the first errors
+        if: failure()
+        shell: bash
+        run: |
+          shopt -s nullglob
+          report() {
+            head -8 | while IFS= read -r line; do
+              line="${line//'%'/%25}"
+              echo "::error title=$1::${line:0:400}"
+            done
+          }
+          for log in .build/ci-*.log .build/playlist-evaluation.log; do
+            grep -E 'error:|^FAIL |^not ok|fatal:|Error:|patch failed|does not apply|Refusing' "$log" | report "$(basename "$log")" || true
+          done
+          if [ -d .build/test-results ]; then
+            grep -rhE '^FAIL ' .build/test-results | sort -u | report "native checks" || true
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -76,4 +130,5 @@ jobs:
           path: |
             .build/test-results/
             .build/playlist-evaluation.log
+            .build/ci-*.log
           retention-days: 14

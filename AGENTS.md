@@ -13,5 +13,12 @@
 - Increment the user-visible semantic version for each production release so the version in the app header identifies which release is installed. Use a patch increment for routine fixes and small improvements, and choose a minor or major increment when the scope warrants it.
 - Keep the app version, window/header version, installer filename, release title, and release tag aligned.
 - Do not publish a new production release identified only by an increasing build or workflow-run number. Build numbers may remain in internal CI metadata, but they are not a substitute for the app version.
-- The source version is 0.2.3; plan the next routine production release after it as 0.2.4 unless the scope warrants a minor or major version bump. The release workflow hard-codes the version in its tag, title, and filenames, so update it with every version change.
-- Version references currently include `station-desk/Source/StationApplication.h`, `station-desk/upstream.patch`, `station-desk/scripts/package-dmg.sh`, and `.github/workflows/station-desk.yml`; keep them in sync.
+- The source version is 0.2.3; plan the next routine production release after it as 0.2.4 unless the scope warrants a minor or major version bump. The release workflow reads the version from `StationApplication.h` and fails within seconds if the patch, DMG script, or release notes disagree with it.
+- Version references are in `station-desk/Source/StationApplication.h` (two places), `station-desk/upstream.patch`, `station-desk/scripts/package-dmg.sh` (two places), and a `## Station Desk X.Y.Z` heading in `station-desk/RELEASE-NOTES.md`; keep them in sync.
+- `station-desk/upstream.patch` contains CRLF line endings that must be preserved. Edit it byte-safely (for example with `sed`); rewriting it through a text-mode read and write breaks the build.
+
+## Build and release workflow
+
+- `.github/workflows/station-desk.yml` runs on pull requests to `main` and on pushes to `main`. A pull request builds, tests, and packages the DMG but publishes nothing. A push to `main` does the same and then publishes release `station-desk-X.Y.Z`; if that release already exists it publishes nothing and still passes.
+- Prefer a branch and pull request so the app is compiled and tested before anything reaches `main`.
+- When a run fails, its first error lines appear as annotations on the run, readable from `https://api.github.com/repos/ghan/krsj/check-runs/<job id>/annotations` without signing in.
