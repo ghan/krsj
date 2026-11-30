@@ -112,21 +112,26 @@ jobs:
         run: |
           shopt -s nullglob
           report() {
-            head -8 | while IFS= read -r line; do
+            while IFS= read -r line; do
               line="${line//'%'/%25}"
               echo "::error title=$1::${line:0:400}"
             done
           }
-          for log in .build/ci-*.log .build/playlist-evaluation.log; do
-            grep -E 'error:|^FAIL |^not ok|fatal:|Error:|patch failed|does not apply|Refusing' "$log" | report "$(basename "$log")" || true
-          done
+          # The step that failed wrote the newest log: show where it stopped.
+          newest="$(ls -t .build/ci-*.log 2>/dev/null | head -1 || true)"
+          if [ -n "$newest" ]; then
+            grep -E 'error:|^not ok|fatal:|Error:|Failed or incomplete|TIMEOUT|patch failed|does not apply|Refusing' "$newest" | head -5 | report "$(basename "$newest")" || true
+            tail -n 4 "$newest" | report "end of $(basename "$newest")" || true
+          fi
+          # Failed native checks. The negative control is expected to fail, so skip it.
           if [ -d .build/test-results ]; then
-            grep -rhE '^FAIL ' .build/test-results | sort -u | report "native checks" || true
+            grep -rhE --exclude='negative-*' '^FAIL |^TIMEOUT' .build/test-results | sort -u | head -8 | report "native checks" || true
           fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: station-desk-validation
+          include-hidden-files: true
           path: |
             .build/test-results/
             .build/playlist-evaluation.log

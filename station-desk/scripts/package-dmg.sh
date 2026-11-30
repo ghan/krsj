@@ -27,7 +27,13 @@ Source, release notes, and configuration:
 https://github.com/ghan/krsj
 INSTALL
 dmg="$output/Station-Desk-0.2.3-universal.dmg"
-hdiutil create -volname "Station Desk" -srcfolder "$stage" -ov -format UDZO "$dmg"
+# hdiutil intermittently reports "Resource busy" on hosted build machines, so retry.
+for attempt in 1 2 3 4 5; do
+  if hdiutil create -volname "Station Desk" -srcfolder "$stage" -ov -format UDZO "$dmg"; then break; fi
+  if [ "$attempt" = 5 ]; then echo "error: hdiutil could not create the disk image after 5 attempts" >&2; exit 1; fi
+  echo "hdiutil create failed (attempt $attempt); retrying" >&2
+  sleep $((attempt * 5))
+done
 hdiutil verify "$dmg"
 (cd "$output" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
 printf '\nInstaller: %s\n' "$dmg"
