@@ -7,8 +7,10 @@ const snapshot = () => ({ version: 1, updated_at: now, state: "local", now: { ..
 function database() {
   const db = { row: null };
   db.prepare = sql => ({
-    first: async () => db.row && { snapshot: db.row.snapshot, updated_at: db.row.updated_at },
+    // Like D1: return only the selected columns and refuse undefined parameters.
+    first: async () => db.row && Object.fromEntries(/SELECT (.*?) FROM/.exec(sql)[1].split(",").map(c => [c.trim(), db.row[c.trim()]])),
     bind: (...values) => ({ run: async () => {
+      if (values.some(v => v === undefined)) throw Error("D1_TYPE_ERROR: Type 'undefined' not supported");
       if (sql.includes("INSERT")) {
         const [updated, body] = values;
         if (!db.row || updated > db.row.updated_at) db.row = { updated_at: updated, snapshot: body };
@@ -78,4 +80,20 @@ test("scheduled cleanup purges expired history from persistent storage", async (
   await worker.scheduled({}, env, { waitUntil: promise => promise });
   assert.deepEqual(JSON.parse(env.DB.row.snapshot).history.map(e => e.id), ["recent"]);
   assert.equal(env.DB.row.updated_at, now);
+});
+test("scheduled cleanup does not overwrite a snapshot published while it was running", async () => {
+  const env = { DB: database() };
+  const expired = { ...song, id: "expired", started_at: now - 7200000, ended_at: now - 3600001 };
+  env.DB.row = { updated_at: now, snapshot: JSON.stringify({ ...snapshot(), now: null, state: "stopped", history: [expired] }) };
+  const prepare = env.DB.prepare;
+  env.DB.prepare = sql => {
+    const statement = prepare(sql);
+    if (!sql.includes("UPDATE playback_snapshot SET snapshot")) return statement;
+    return { bind: (...values) => ({ run: async () => {
+      env.DB.row = { updated_at: now + 1, snapshot: "newer" }; // a publish lands first
+      await statement.bind(...values).run();
+    } }) };
+  };
+  await worker.scheduled({}, env, { waitUntil: promise => promise });
+  assert.equal(env.DB.row.snapshot, "newer");
 });

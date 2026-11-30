@@ -11,6 +11,8 @@ This document tracks decisions and implementation status for Station Desk and th
 - [x] **Fill missing artist metadata from the containing folder.** Shipped in Station Desk 0.2.0 build 6. Embedded artist metadata is preserved; the parent folder name is used when it is missing.
 - [x] **Purge expired published updates.** Now-playing expires publicly after 90 seconds without updates. History is filtered to one hour and a scheduled worker purge removes expired rows from D1 even when the broadcaster stops sending updates.
 
+- [x] **Pick up new files while running.** Implemented in Station Desk 0.2.3 (not yet built or released). Rotation folders are rechecked about every 30 seconds in the background, so files synced from another computer through iCloud Drive join the library without a relaunch. **Still needed:** build, run the native test suite, and confirm on the broadcast Mac with a real iCloud folder.
+
 ### Not ready to work on
 
 - [ ] **Music genre folders and scheduling rules.** Sort music into genre folders and add scheduling or playback parameters by genre. This needs a separate scoping pass after the library has been reviewed and the genres are known. Do not design the taxonomy or scheduling rules yet.
@@ -19,7 +21,7 @@ This document tracks decisions and implementation status for Station Desk and th
 
 ### Ready to work on
 
-- [x] **Show now playing and the last hour of history.** Shipped on the static site. The page shows current playback and filters actual history to the previous hour; upcoming queue choices remain private. Feed storage/retention still holds two hours; see the purge item above.
+- [x] **Show now playing and the last hour of history.** Shipped on the static site. The page shows current playback and filters actual history to the previous hour; upcoming queue choices remain private. Feed storage is purged to one hour as well; see the purge item above.
 - [x] **Link the message group.** The static site links to the KRSJ Google Group at `https://groups.google.com/g/krsj`. The `/members` URL was rejected because it opened a member-list view.
 
 ## Completion checks

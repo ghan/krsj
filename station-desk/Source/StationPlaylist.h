@@ -53,6 +53,26 @@ public:
         libraries[category] = std::move(tracks);
         bags[category].clear();
     }
+    // Live folder refresh. Files that arrived join the current shuffle cycle at a
+    // random position and removed files leave it. Rows already in the preview and
+    // the rest of the cycle are untouched, so a refresh never reshuffles the hour.
+    void refreshLibrary(int category, std::vector<Track> tracks) {
+        tracks.erase(std::remove_if(tracks.begin(), tracks.end(), [](const Track& t) {
+            return t.path.empty() || !std::isfinite(t.seconds) || t.seconds <= 0;
+        }), tracks.end());
+        auto contains = [](const std::vector<Track>& list, const std::string& path) {
+            return std::any_of(list.begin(), list.end(), [&](const Track& t) { return t.path == path; });
+        };
+        auto& bag = bags[category];
+        bag.erase(std::remove_if(bag.begin(), bag.end(), [&](const Track& t) {
+            return !contains(tracks, t.path);
+        }), bag.end());
+        for (const auto& t : tracks) if (!contains(libraries[category], t.path)) {
+            std::uniform_int_distribution<size_t> position(0, bag.size());
+            bag.insert(bag.begin() + std::ptrdiff_t(position(random)), t);
+        }
+        libraries[category] = std::move(tracks);
+    }
     double queuedSeconds() const {
         double seconds = 0;
         for (const auto& t : upcoming) seconds += t.seconds;

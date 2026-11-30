@@ -1,3 +1,9 @@
+## Station Desk 0.2.3
+
+Rotation folders are now kept current while the station is running. Files added to a folder, including files synced from another computer through iCloud Drive, join the library within about a minute without relaunching or re-choosing the folder; removed files leave it. New files join the current shuffle cycle and appear as the hour-ahead queue refills. Rows already in the queue are not changed. A file is only read once its size has stopped changing, and a folder that is temporarily unavailable keeps its last known list. If rotation stopped because nothing was playable, it resumes when files arrive.
+
+Reopening the app no longer regenerates the restored queue or restarts the shuffle cycles. The scheduled feed cleanup, which failed whenever it had history to remove, now works.
+
 ## Station Desk 0.2.2
 
 Journalism scans now archive dated files through nested folders without changing how other subfolder audio is included in playback. Feed cleanup avoids overwriting a newer snapshot if publishing happens during a scheduled purge. The playback feed retains one hour of history.

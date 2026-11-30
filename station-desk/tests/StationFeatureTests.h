@@ -253,6 +253,26 @@ public:
             t.check(near(restored->engine.localLevel,.31)&&near(restored->engine.remoteLevel,.42)&&near(restored->engine.micLevel,.53)&&near(restored->engine.headphones,.64)&&near(restored->engine.fade,2.3),"settings.levels_roundtrip");
             t.check(restored->engine.programPair==2&&restored->engine.cuePair==0&&restored->engine.micInput==1,"settings.routes_roundtrip");
             t.check(!restored->engine.audioRunning&&!restored->engine.playing&&!restored->engine.remoteOn&&!restored->engine.micOn,"settings.reopen_never_autoplays");
+            // Initial and restored rule values are not operator edits: they must not
+            // regenerate the restored queue or restart its shuffle cycles.
+            auto slotsOf=[](StationPanel& panel) {std::vector<uint64_t> slots;for(const auto& q:panel.playlist.upcoming)slots.push_back(q.slot);return slots;};
+            auto restoredSlots=slotsOf(*restored);auto restoredCycle=restored->playlist.bags[0].size();
+            restored->rulesEdited();
+            t.check(slotsOf(*restored)==restoredSlots&&restored->playlist.bags[0].size()==restoredCycle,"settings.launch_does_not_regenerate_restored_queue_or_cycle");
+            restored->rules[0].amount.setValue(restored->rules[0].amount.getValue()+1,sendNotificationSync);
+            t.check(restored->playlist.rules[0].amount==int(restored->rules[0].amount.getValue()),"settings.real_rule_edit_still_applies");
+            restoredSlots=slotsOf(*restored);
+            // A file arriving in a watched folder (for example synced from another
+            // computer) joins the library without a relaunch; the queue is untouched.
+            auto arrived=fixtures.getChildFile("library").getChildFile("arrived.wav");
+            t.check(tone.copyFileTo(arrived),"folders.fixture_file_arrives");
+            restored->watcher.scanNow();restored->watcher.scanNow();restored->applyLibraryUpdates();
+            t.check(restored->playlist.libraries[0].size()==3&&restored->folderLabels[0].getText().startsWith("3 files"),"folders.arriving_file_joins_library_while_running");
+            auto afterArrival=slotsOf(*restored);
+            t.check(afterArrival.size()>=restoredSlots.size()&&std::equal(restoredSlots.begin(),restoredSlots.end(),afterArrival.begin()),"folders.arriving_file_leaves_queue_untouched");
+            arrived.deleteFile();
+            restored->watcher.scanNow();restored->applyLibraryUpdates();
+            t.check(restored->playlist.libraries[0].size()==2,"folders.removed_file_leaves_library_while_running");
         }
         reset();
         {

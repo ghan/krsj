@@ -123,6 +123,37 @@ int main() {
         h.stop(now); check(h.played.size() == 2 && !h.live, "history.stopped_is_not_now_playing");
         h.prune(now+3600000); check(h.played.empty(), "history.expires_without_new_playback");
     }
+    {
+        // Files arriving in a watched folder while the station is running.
+        auto p = example(); p.fill();
+        std::vector<uint64_t> before; for (const auto& t : p.upcoming) before.push_back(t.slot);
+        auto bagBefore = p.bags[0];
+        p.refreshLibrary(0, {music("A"), music("B"), music("C"), music("D"), music("New")});
+        std::vector<uint64_t> after; for (const auto& t : p.upcoming) after.push_back(t.slot);
+        check(before == after, "refresh.arriving_file_leaves_visible_queue_untouched");
+        auto without = p.bags[0];
+        without.erase(std::remove_if(without.begin(), without.end(), [](const Track& t) {return t.path == "New";}), without.end());
+        bool sameOrder = without.size() == bagBefore.size() && without.size() + 1 == p.bags[0].size();
+        for (size_t i = 0; sameOrder && i < without.size(); ++i) sameOrder = without[i].path == bagBefore[i].path;
+        check(sameOrder, "refresh.arriving_file_joins_current_cycle_without_reshuffling_it");
+        bool played = false;
+        for (int i = 0; i < 40 && !played; ++i) { p.advance(1); played = p.current->path == "New"; }
+        for (const auto& t : p.upcoming) played = played || t.path == "New";
+        check(played, "refresh.arriving_file_is_scheduled");
+        p.refreshLibrary(0, {music("A"), music("B"), music("C"), music("D"), music("New")});
+        check(std::count_if(p.bags[0].begin(), p.bags[0].end(), [](const Track& t) {return t.path == "New";}) <= 1
+              && p.libraries[0].size() == 5, "refresh.unchanged_folder_adds_nothing");
+        p.refreshLibrary(0, {music("A"), music("B")});
+        check(p.libraries[0].size() == 2 && std::none_of(p.bags[0].begin(), p.bags[0].end(),
+              [](const Track& t) {return t.path != "A" && t.path != "B";}), "refresh.removed_files_leave_library_and_cycle");
+        p.upcoming.clear(); p.protectedPrefix = 0; p.fill();
+        check(std::all_of(p.upcoming.begin(), p.upcoming.end(), [](const Track& t) {
+            return t.category != 0 || t.path == "A" || t.path == "B";}), "refresh.removed_files_are_not_chosen_again");
+        Playlist first(3); first.refreshLibrary(0, {music("Only", 600)}); first.fill();
+        check(first.upcoming.size() == 6, "refresh.first_files_start_an_empty_station");
+        Playlist bad(3); bad.refreshLibrary(0, {music("Zero", 0)});
+        check(bad.libraries[0].empty() && bad.bags[0].empty(), "refresh.rejects_invalid_durations");
+    }
     std::cout << "SUMMARY " << checks-failures << " passed " << failures << " failed\n";
     return failures ? 1 : 0;
 }

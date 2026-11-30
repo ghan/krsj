@@ -7,7 +7,7 @@ The static website is at [radiosaintjohns.org](https://radiosaintjohns.org).
 [Download Station Desk from the latest release](https://github.com/ghan/krsj/releases/latest).
 Open the DMG and drag Station Desk into Applications. The universal app supports Intel and Apple silicon Macs running macOS 11 or newer. Development builds are ad hoc signed and may require macOS **Privacy & Security → Open Anyway** on first launch.
 
-Choose your Music folder in **FOLDER ROTATION**. The next hour is selected automatically, including inserts according to the configured rules. Choose the audio device and output pairs, then press **Start rotation**. Drag upcoming tracks or use the arrow buttons to reorder them. Your edits take precedence. **Next** follows the queue shown on screen.
+Choose your Music folder in **FOLDER ROTATION**. Files added to a rotation folder later, including files synced through iCloud Drive from another computer, are picked up automatically within about a minute. The next hour is selected automatically, including inserts according to the configured rules. Choose the audio device and output pairs, then press **Start rotation**. Drag upcoming tracks or use the arrow buttons to reorder them. Your edits take precedence. **Next** follows the queue shown on screen.
 
 The queue shows the first quarter-hour marker within each track's estimated playback. Remote playback holds the local list; returning to local shifts its estimates.
 

@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include "StationPlaylist.h"
 #include "StationFeed.h"
+#include "StationLibrary.h"
 using namespace juce;
 
 class StationEngine : public AudioIODeviceCallback {
@@ -337,9 +338,9 @@ public:
             if(i>0) {
                 auto& rule=rules[i-1];addAndMakeVisible(rule.mode);
                 rule.mode.addItem("Off",1);rule.mode.addItem("Every N music tracks",2);rule.mode.addItem("Every N minutes",3);
-                rule.mode.setSelectedId(i==1?2:3);addAndMakeVisible(rule.amount);rule.amount.setRange(1,240,1);rule.amount.setValue(i==1?4:i==2?30:60);
+                rule.mode.setSelectedId(i==1?2:3,dontSendNotification);addAndMakeVisible(rule.amount);rule.amount.setRange(1,240,1);rule.amount.setValue(i==1?4:i==2?30:60,dontSendNotification);
                 rule.amount.setSliderStyle(Slider::IncDecButtons);rule.amount.setTextBoxStyle(Slider::TextBoxLeft,false,45,24);
-                rule.mode.onChange=[this] {rotationChanged();};rule.amount.onValueChange=[this] {rotationChanged();};
+                rule.mode.onChange=[this] {rulesEdited();};rule.amount.onValueChange=[this] {rulesEdited();};
             }
         }
         label(automationNote,"Shuffled cycles · drag to reorder · quarter-hour markers · your edits take precedence",13);
@@ -400,8 +401,9 @@ private:
     station::Playlist playlist;
     station::History history;
     StationFeedPublisher publisher;
+    StationLibraryWatcher watcher;
     String selectedPeer,peerSignature,deviceSignature,feedURL,broadcastKey;
-    bool pendingJoin=false,restoring=true;
+    bool pendingJoin=false,restoring=true,starved=false;
     double connectionStart=0;
     int ticks=0;
     LookAndFeel_V4 lnf;
@@ -473,16 +475,8 @@ private:
         int index=row-rowOffset();if(index>0)playlist.move(size_t(index),0);
         nextTrack();
     }
-    String wildcard() const {return "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg;*.m4a";}
-    std::optional<station::Track> readTrack(const File& file,int category) {
-        std::unique_ptr<AudioFormatReader> reader(engine.formats.createReaderFor(file));
-        if(!reader||reader->sampleRate<=0||reader->lengthInSamples<=0)return {};
-        auto name=reader->metadataValues.getValue("title",reader->metadataValues.getValue("id3title",file.getFileNameWithoutExtension()));
-        if(name.trim().isEmpty())name=file.getFileNameWithoutExtension();
-        auto artist=reader->metadataValues.getValue("artist",reader->metadataValues.getValue("id3artist",""));
-        if(artist.trim().isEmpty())artist=file.getParentDirectory().getFileName();
-        return station::Track{file.getFullPathName().toStdString(),name.toStdString(),artist.toStdString(),double(reader->lengthInSamples)/reader->sampleRate,category};
-    }
+    String wildcard() const {return StationLibraryWatcher::wildcard();}
+    std::optional<station::Track> readTrack(const File& file,int category) {return StationLibraryWatcher::readTrack(engine.formats,file,category);}
     void chooseFiles() {
         chooser.reset(new FileChooser("Add audio files",File(),wildcard()));
         chooser->launchAsync(FileBrowserComponent::openMode|FileBrowserComponent::canSelectFiles|FileBrowserComponent::canSelectMultipleItems,
@@ -496,11 +490,33 @@ private:
     void scan(int i) {
         if(i==2) archiveDatedJournalismFiles();
         Array<File> files;if(folders[i].isDirectory())folders[i].findChildFiles(files,File::findFiles,true,wildcard());
-        std::vector<station::Track> tracks;
-        for(const auto& f:files)if(auto t=readTrack(f,i))tracks.push_back(*t);
+        std::vector<station::Track> tracks;StationLibraryWatcher::Snapshot known;
+        for(const auto& f:files) {
+            auto seen=StationLibraryWatcher::stamp(f);seen.read=true;seen.track=readTrack(f,i);
+            if(seen.track)tracks.push_back(*seen.track);
+            known[f.getFullPathName()]=std::move(seen);
+        }
         int unreadable=files.size()-int(tracks.size());playlist.setLibrary(i,std::move(tracks));
+        // From here on the watcher keeps this folder current while the station runs.
+        watcher.setFolder(i,folders[i],std::move(known));showFolder(i,unreadable);
+        starved=false; // choosing a folder never starts playback by itself
+    }
+    void showFolder(int i,int unreadable) {
         folderLabels[i].setText(String(playlist.libraries[i].size())+" files · "+folders[i].getFileName()+(unreadable?String::fromUTF8(" · ")+String(unreadable)+" unreadable":""),dontSendNotification);
         folderLabels[i].setTooltip(folders[i].getFullPathName());
+    }
+    // Files added to or removed from a rotation folder while on air, for example
+    // synced from another computer. Arrivals join the current shuffle cycle; rows
+    // already in the queue stay exactly as they are.
+    void applyLibraryUpdates() {
+        bool changed=false;
+        for(int i=0;i<4;++i)if(auto update=watcher.take(i)) {
+            playlist.refreshLibrary(i,std::move(update->tracks));showFolder(i,update->unreadable);changed=true;
+        }
+        if(!changed)return;
+        refill();save();
+        // Rotation that stopped because nothing was playable resumes when files arrive.
+        if(starved&&!engine.remoteOn&&!playlist.upcoming.empty())nextTrack();
     }
     void archiveDatedJournalismFiles() {
         if(!folders[2].isDirectory())return;
@@ -528,6 +544,12 @@ private:
         if(!playlist.current)nowPlaying.setText(playlist.upcoming.empty()?"Choose a Music folder to populate the queue":"Ready: "+String(playlist.upcoming.front().title),dontSendNotification);
     }
     void rotationChanged() {if(restoring)return;syncRules();playlist.rebuild(remaining());refill();save();}
+    // Only a real change to a rule regenerates the preview. Setting the initial or
+    // restored values must never reshuffle a restored queue or its shuffle cycles.
+    void rulesEdited() {
+        if(restoring)return;
+        for(int i=0;i<3;++i)if(playlist.rules[i].mode!=rules[i].mode.getSelectedId()||playlist.rules[i].amount!=jmax(1,int(rules[i].amount.getValue()))) {rotationChanged();return;}
+    }
     bool ensureAudio() {
         auto error=engine.startAudio();if(error.isNotEmpty()){status.setText(error,dontSendNotification);return false;}
         updateRoutes();status.setText("Audio running. "+publisher.getStatus(),dontSendNotification);return true;
@@ -540,6 +562,7 @@ private:
         }
         playlist.upcoming.erase(std::remove_if(playlist.upcoming.begin(),playlist.upcoming.end(),[&](const station::Track& t){return t.path==path;}),playlist.upcoming.end());
         playlist.protectedPrefix=std::min(playlist.protectedPrefix,playlist.upcoming.size());playlist.current.reset();
+        watcher.forget(String(path));
     }
     void nextTrack() {
         if(engine.remoteOn||!ensureAudio())return;
@@ -547,12 +570,12 @@ private:
         double elapsed=engine.position.load();
         while(playlist.advance(elapsed)) {
             if(engine.load(File(String(playlist.current->path)))) {
-                engine.play();nowPlaying.setText(String(playlist.current->title),dontSendNotification);
+                engine.play();starved=false;nowPlaying.setText(String(playlist.current->title),dontSendNotification);
                 refill();syncBroadcast();publishFeed();save();return;
             }
             rejectCurrent();elapsed=0;
         }
-        engine.pause();refill();syncBroadcast();publishFeed();save();
+        engine.pause();starved=true;refill();syncBroadcast();publishFeed();save();
         status.setText("No playable local tracks. Choose a Music folder or add files.",dontSendNotification);
     }
     void syncBroadcast() {
@@ -644,7 +667,7 @@ private:
         for(int i=0;i<count;++i)engine.receiver.setRemotePeerLevelGain(i,engine.receiver.getRemotePeerUserName(i)==selectedPeer&&selectedPeer.isNotEmpty()?1.f:0.f);
         if(!engine.remoteOn&&engine.ended.exchange(false))nextTrack();
         syncBroadcast();
-        if(++ticks%10==0) {refill();queueView.repaint();}
+        if(++ticks%10==0) {applyLibraryUpdates();refill();queueView.repaint();}
         if(ticks%150==0) {publishFeed();save();if(engine.audioRunning)status.setText("Audio running. "+publisher.getStatus(),dontSendNotification);}
         audio.setButtonText(engine.audioRunning?"Audio running":"Start audio");
         onAir.setText(!engine.audioRunning?"AUDIO STOPPED":engine.remoteOn?(engine.fadePosition<1?"FADING TO REMOTE":"REMOTE SELECTED"):(engine.fadePosition>0?"FADING TO LOCAL":"LOCAL SELECTED"),dontSendNotification);
@@ -687,7 +710,7 @@ private:
         if(auto* paths=data["folders"].getArray())for(int i=0;i<jmin(4,paths->size());++i)if((*paths)[i].toString().isNotEmpty()){folders[i]=File((*paths)[i]);scan(i);}
         if(auto* files=data["queue"].getArray())for(auto& f:*files)if(auto t=restoreTrack(f))playlist.upcoming.push_back(*t);
         playlist.protectedPrefix=jlimit(0,int(playlist.upcoming.size()),data.hasProperty("protectedPrefix")?int(data["protectedPrefix"]):int(playlist.upcoming.size()));
-        if(auto* cs=data["cadences"].getArray())for(int i=0;i<jmin(3,cs->size());++i){rules[i].mode.setSelectedId(jlimit(1,3,int((*cs)[i]["mode"])));rules[i].amount.setValue(jmax(1.0,double((*cs)[i]["amount"])));}
+        if(auto* cs=data["cadences"].getArray())for(int i=0;i<jmin(3,cs->size());++i){rules[i].mode.setSelectedId(jlimit(1,3,int((*cs)[i]["mode"])),dontSendNotification);rules[i].amount.setValue(jmax(1.0,double((*cs)[i]["amount"])),dontSendNotification);}
         if(auto* counts=data["musicCounts"].getArray())for(int i=0;i<jmin(3,counts->size());++i)playlist.consumed.music[i]=jmax(0,int((*counts)[i]));
         if(auto* elapsed=data["elapsedSeconds"].getArray())for(int i=0;i<jmin(3,elapsed->size());++i)playlist.consumed.seconds[i]=jmax(0.0,double((*elapsed)[i]));
         if(auto* bags=data["bags"].getArray())for(int cat=0;cat<jmin(4,bags->size());++cat)if(auto* items=(*bags)[cat].getArray())for(auto& item:*items)if(auto t=restoreTrack(item)) {
@@ -722,7 +745,7 @@ private:
 class StationApplication : public JUCEApplication {
 public:
     const String getApplicationName() override {return "Station Desk";}
-    const String getApplicationVersion() override {return "0.2.2";}
+    const String getApplicationVersion() override {return "0.2.3";}
     bool moreThanOneInstanceAllowed() override {
 #if STATION_DESK_TESTS
         // Isolated test processes must not forward their command line to a running operator app.
@@ -820,7 +843,7 @@ public:
     void systemRequestedQuit() override {quit();}
     class Window : public DocumentWindow {
     public:
-        Window():DocumentWindow("Station Desk 0.2.2",Colour(0xff101820),DocumentWindow::allButtons) {
+        Window():DocumentWindow("Station Desk 0.2.3",Colour(0xff101820),DocumentWindow::allButtons) {
             setUsingNativeTitleBar(true);setContentOwned(new StationPanel,true);setResizable(false,false);centreWithSize(getWidth(),getHeight());setVisible(true);
         }
         void closeButtonPressed() override {JUCEApplication::getInstance()->systemRequestedQuit();}

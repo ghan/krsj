@@ -34,7 +34,7 @@ export function publicSnapshot(stored, now = Date.now()) {
       .sort((a, b) => b.started_at - a.started_at) };
 }
 async function purgeExpired(env, now = Date.now()) {
-  const row = await env.DB.prepare("SELECT snapshot FROM playback_snapshot WHERE id = 1").first();
+  const row = await env.DB.prepare("SELECT snapshot, updated_at FROM playback_snapshot WHERE id = 1").first();
   if (!row) return;
   const stored = JSON.parse(row.snapshot);
   const history = (stored.history ?? []).filter(e => e.ended_at > now - ONE_HOUR);

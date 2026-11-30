@@ -171,7 +171,7 @@ def main():
     finally:
         report['finished']=time.strftime('%Y-%m-%dT%H:%M:%S')
         report['source_sha256']={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest()
-                                 for p in [ROOT/'Source/StationApplication.h',ROOT/'Source/StationMix.h',ROOT/'tests/StationFeatureTests.h',ROOT/'tests/StationMixTests.cpp', ROOT/'tests/run_tests.py',ROOT/'Source/StationPlaylist.h',ROOT/'Source/StationFeed.h',ROOT/'tests/StationPlaylistTests.cpp']}
+                                 for p in [ROOT/'Source/StationApplication.h',ROOT/'Source/StationMix.h',ROOT/'tests/StationFeatureTests.h',ROOT/'tests/StationMixTests.cpp', ROOT/'tests/run_tests.py',ROOT/'Source/StationPlaylist.h',ROOT/'Source/StationFeed.h',ROOT/'Source/StationLibrary.h',ROOT/'tests/StationPlaylistTests.cpp']}
         (args.results/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     return 0 if report['status']=='passed' else 1
 
