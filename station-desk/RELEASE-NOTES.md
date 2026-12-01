@@ -1,3 +1,9 @@
+## Station Desk 0.2.4
+
+A date at the start of a Journalism file name (`YYYY.MM.DD`) is now treated as that item's expiry date. The item stays in rotation through that date, in station time. When rotation next reaches it after that, it is moved to `Archive/YYYY/` beside the Journalism folder and skipped. Files are no longer archived just for having a date in their name, and scanning a folder archives nothing. Files without a leading date never expire.
+
+Unexpired files that an earlier version moved to `Archive/` are not moved back automatically; return them to the Journalism folder to put them in rotation again.
+
 ## Station Desk 0.2.3
 
 Rotation folders are now kept current while the station is running. Files added to a folder, including files synced from another computer through iCloud Drive, join the library within about a minute without relaunching or re-choosing the folder; removed files leave it. New files join the current shuffle cycle and appear as the hour-ahead queue refills. Rows already in the queue are not changed. A file is only read once its size has stopped changing, and a folder that is temporarily unavailable keeps its last known list. If rotation stopped because nothing was playable, it resumes when files arrive.

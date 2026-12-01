@@ -298,6 +298,26 @@ public:
         reset();prefs.getChildFile("StationDesk.json").replaceWithText("{broken");
         {auto p=std::make_unique<StationPanel>();p->stopTimer();t.check(p->playlist.upcoming.empty()&&near(p->engine.localLevel,.8)&&!p->engine.audioRunning,"settings.corrupt_uses_defaults");}
         reset();
+        {
+            // A leading YYYY.MM.DD in a Journalism file name is its expiry date. The
+            // file is archived when rotation selects it after that date, not when scanned.
+            auto journalism=fixtures.getChildFile("journalism");journalism.deleteRecursively();fixtures.getChildFile("Archive").deleteRecursively();
+            journalism.createDirectory();
+            auto expired=journalism.getChildFile("1999.01.01 old report.wav"),standing=journalism.getChildFile("2999.12.31 standing report.wav"),undated=journalism.getChildFile("evergreen.wav");
+            tone.copyFileTo(expired);tone.copyFileTo(standing);tone.copyFileTo(undated);
+            auto p=std::make_unique<StationPanel>();p->stopTimer();
+            p->playlist.setLibrary(0,{*p->readTrack(tone,0),*p->readTrack(other,0)});
+            p->folders[2]=journalism;p->scan(2);
+            t.check(p->playlist.libraries[2].size()==3&&expired.existsAsFile(),"journalism.scan_alone_archives_nothing");
+            p->rules[1].mode.setSelectedId(2,dontSendNotification);p->rules[1].amount.setValue(1,dontSendNotification);p->rotationChanged();
+            auto archived=fixtures.getChildFile("Archive").getChildFile("1999").getChildFile(expired.getFileName());
+            auto expiredPath=expired.getFullPathName().toStdString();
+            bool queuedExpired=std::any_of(p->playlist.upcoming.begin(),p->playlist.upcoming.end(),[&](const station::Track& q){return q.path==expiredPath;});
+            bool queuedJournalism=std::any_of(p->playlist.upcoming.begin(),p->playlist.upcoming.end(),[](const station::Track& q){return q.category==2;});
+            t.check(!expired.existsAsFile()&&archived.existsAsFile()&&!queuedExpired,"journalism.expired_file_archived_when_rotation_selects_it");
+            t.check(standing.existsAsFile()&&undated.existsAsFile()&&p->playlist.libraries[2].size()==2&&queuedJournalism,"journalism.unexpired_and_undated_files_stay_in_rotation");
+        }
+        reset();
         std::cout<<"SUMMARY "<<t.passed<<" passed "<<t.failed<<" failed"<<std::endl;
         return t.failed?1:0;
     }

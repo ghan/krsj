@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <optional>
 #include <random>
 #include <string>
@@ -34,8 +35,27 @@ struct Counters {
         }
     }
 };
+// A file name beginning "YYYY.MM.DD" carries that item's expiry date, as
+// YYYYMMDD. The item may air through that day and is retired afterwards.
+inline std::optional<int> expiryDate(const std::string& fileName) {
+    if (fileName.size() < 10 || fileName[4] != '.' || fileName[7] != '.') return {};
+    for (int n : {0, 1, 2, 3, 5, 6, 8, 9}) if (fileName[size_t(n)] < '0' || fileName[size_t(n)] > '9') return {};
+    const int year = std::stoi(fileName.substr(0, 4)), month = std::stoi(fileName.substr(5, 2)), day = std::stoi(fileName.substr(8, 2));
+    static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (year < 1 || month < 1 || month > 12) return {};
+    const int limit = days[month - 1] + (month == 2 && ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) ? 1 : 0);
+    if (day < 1 || day > limit) return {};
+    return year * 10000 + month * 100 + day;
+}
+inline bool expiredOn(const std::string& fileName, int today) {
+    const auto date = expiryDate(fileName);
+    return date && *date < today;
+}
 class Playlist {
 public:
+    // Asked each time rotation is about to choose a track. Returning true retires
+    // the track: it leaves the library and the shuffle cycle and is not chosen.
+    std::function<bool(const Track&)> retire;
     std::array<std::vector<Track>, 4> libraries, bags;
     std::array<std::string, 4> lastChosen;
     std::array<Rule, 3> rules;
@@ -94,7 +114,9 @@ public:
                 if (due && !libraries[i + 1].empty()) { category = i + 1; break; }
             }
             if (libraries[category].empty()) break;
-            auto t = choose(category);
+            auto chosen = choose(category);
+            if (!chosen) continue; // everything left in that folder was retired; decide again
+            auto t = *chosen;
             t.slot = nextSlot++;
             upcoming.push_back(t);
             projected.include(t, t.seconds);
@@ -156,16 +178,26 @@ public:
     }
 private:
     std::mt19937 random;
-    Track choose(int category) {
+    std::optional<Track> choose(int category) {
         auto& bag = bags[category];
-        if (bag.empty()) {
-            bag = libraries[category]; std::shuffle(bag.begin(), bag.end(), random);
-            if (bag.size() > 1 && bag.back().path == lastChosen[category])
-                std::swap(bag.back(), bag.front());
+        auto& library = libraries[category];
+        for (;;) {
+            if (bag.empty()) {
+                if (library.empty()) return {};
+                bag = library; std::shuffle(bag.begin(), bag.end(), random);
+                if (bag.size() > 1 && bag.back().path == lastChosen[category])
+                    std::swap(bag.back(), bag.front());
+            }
+            auto track = bag.back(); bag.pop_back();
+            if (retire && retire(track)) {
+                auto samePath = [&](const Track& t) { return t.path == track.path; };
+                library.erase(std::remove_if(library.begin(), library.end(), samePath), library.end());
+                bag.erase(std::remove_if(bag.begin(), bag.end(), samePath), bag.end());
+                continue;
+            }
+            lastChosen[category] = track.path;
+            return track;
         }
-        auto track = bag.back(); bag.pop_back();
-        lastChosen[category] = track.path;
-        return track;
     }
 };
 struct PlayEvent {

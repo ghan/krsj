@@ -6,7 +6,7 @@ This document tracks decisions and implementation status for Station Desk and th
 
 ### Ready to work on
 
-- [x] **Archive dated Journalism files.** When a filename in the Journalism folder starts with a valid date in `YYYY.MM.DD` format, move it to `Archive/YYYY/` outside the active Journalism folder. Keep the original audio and filename; do not delete it. Implemented recursively when the Journalism folder is scanned; collisions are left in place.
+- [x] **Expire dated Journalism files.** A filename in the Journalism folder that starts with a valid `YYYY.MM.DD` date carries its expiry date. The file airs through that date; when rotation next selects it afterwards it moves to `Archive/YYYY/` outside the active Journalism folder and is skipped. The original audio and filename are kept; nothing is deleted. Implemented in Station Desk 0.2.4, replacing the 0.2.1 behavior that archived every dated file when the folder was scanned.
 - [x] **Add output compression/mastering.** Shipped in Station Desk 0.2.0 build 9. A stereo-linked soft-knee compressor processes the complete broadcast mix, including the microphone, with persistent controls and documented defaults. **Still needed:** listen on the station setup and adjust the defaults if needed. Folder-specific processing settings are a future feature and are out of scope for this pass.
 - [x] **Fill missing artist metadata from the containing folder.** Shipped in Station Desk 0.2.0 build 6. Embedded artist metadata is preserved; the parent folder name is used when it is missing.
 - [x] **Purge expired published updates.** Now-playing expires publicly after 90 seconds without updates. History is filtered to one hour and a scheduled worker purge removes expired rows from D1 even when the broadcaster stops sending updates.
@@ -26,8 +26,8 @@ This document tracks decisions and implementation status for Station Desk and th
 
 ## Completion checks
 
-- Journalism files with a valid date prefix no longer appear in the active Journalism folder and remain recoverable from the archive; other filenames are unaffected.
-- The Journalism archive move preserves original audio and filenames and affects only files with valid `YYYY.MM.DD` prefixes.
+- Journalism files stay in rotation through the date in their filename and are archived, recoverable, the next time rotation selects them after it; other filenames are unaffected.
+- The Journalism archive move preserves original audio and filenames and affects only files with valid `YYYY.MM.DD` prefixes whose date has passed.
 - The compressor is enabled on the broadcast mix and passes an on-air listening check for level consistency and artifacts.
 - Expired history is removed from persistent feed storage and public responses, including after publishing stops; public retention is one hour.
 - The site continues to display current playback and only history from the previous hour.

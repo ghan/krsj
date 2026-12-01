@@ -154,6 +154,41 @@ int main() {
         Playlist bad(3); bad.refreshLibrary(0, {music("Zero", 0)});
         check(bad.libraries[0].empty() && bad.bags[0].empty(), "refresh.rejects_invalid_durations");
     }
+    {
+        // A leading YYYY.MM.DD is an expiry date: air through that day, retire afterwards.
+        check(expiryDate("2026.12.05 City council.mp3") == 20261205, "expiry.reads_leading_date");
+        check(!expiryDate("City council 2026.12.05.mp3") && !expiryDate("2026-12-05 x.mp3") && !expiryDate("2026.13.01 x.mp3")
+              && !expiryDate("2026.02.30 x.mp3") && !expiryDate("2026.1.5 x.mp3") && !expiryDate("short"), "expiry.ignores_names_without_a_valid_leading_date");
+        check(expiryDate("2028.02.29 leap.mp3") == 20280229 && !expiryDate("2026.02.29 x.mp3"), "expiry.knows_leap_years");
+        check(!expiredOn("2026.12.05 x.mp3", 20261204) && !expiredOn("2026.12.05 x.mp3", 20261205), "expiry.airs_through_its_date");
+        check(expiredOn("2026.12.05 x.mp3", 20261206) && expiredOn("2026.12.31 x.mp3", 20270101), "expiry.retires_the_day_after");
+        check(!expiredOn("evergreen.mp3", 29991231), "expiry.undated_files_never_expire");
+        const int today = 20261201;
+        Playlist p(5);
+        p.setLibrary(0, {music("A"), music("B"), music("C")});
+        p.setLibrary(2, {{"2026.11.30 old.mp3", "Old", "", 60, 2}, {"2026.12.01 today.mp3", "Today", "", 60, 2},
+                         {"2027.01.15 later.mp3", "Later", "", 60, 2}, {"evergreen.mp3", "Evergreen", "", 60, 2}});
+        p.rules[1] = {2, 1};
+        std::vector<std::string> retired;
+        p.retire = [&](const Track& t) {
+            if (t.category != 2 || !expiredOn(t.path, today)) return false;
+            retired.push_back(t.path); return true;
+        };
+        p.fill();
+        std::set<std::string> aired;
+        for (const auto& t : p.upcoming) if (t.category == 2) aired.insert(t.path);
+        check(!aired.count("2026.11.30 old.mp3") && aired.size() == 3, "expiry.expired_item_is_never_scheduled_and_the_rest_are");
+        check(retired == std::vector<std::string>{"2026.11.30 old.mp3"} && p.libraries[2].size() == 3, "expiry.expired_item_is_retired_once_when_selected");
+        Playlist all(5);
+        all.setLibrary(0, {music("A")});
+        all.setLibrary(2, {{"2020.01.01 a.mp3", "a", "", 60, 2}, {"2020.01.02 b.mp3", "b", "", 60, 2}});
+        all.rules[1] = {2, 1};
+        all.retire = [&](const Track& t) { return t.category == 2 && expiredOn(t.path, today); };
+        all.fill();
+        check(all.queuedSeconds() >= 3600 && all.libraries[2].empty()
+              && std::all_of(all.upcoming.begin(), all.upcoming.end(), [](const Track& t) {return t.category == 0;}),
+              "expiry.folder_of_only_expired_items_does_not_stall_rotation");
+    }
     std::cout << "SUMMARY " << checks-failures << " passed " << failures << " failed\n";
     return failures ? 1 : 0;
 }
