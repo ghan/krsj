@@ -87,6 +87,24 @@ jobs:
         run: |
           bash station-desk/scripts/package-dmg.sh \
             '.build/native/SonoBus_artefacts/Release/Standalone/Station Desk.app' .build/releases 2>&1 | tee .build/ci-package.log
+      # Every build writes its validation record, so pull requests check the
+      # record too. Publishing commits it as station-desk/tests/VALIDATION.md.
+      - name: Write the validation record
+        shell: bash
+        run: |
+          cat > .build/validation-args <<ARGS
+          --results=.build/test-results
+          --feed-log=.build/ci-feed.log
+          --playlist-log=.build/playlist-evaluation.log
+          --version=$STATION_VERSION
+          --commit=$GITHUB_SHA
+          --repository=$GITHUB_REPOSITORY
+          --run-id=$GITHUB_RUN_ID
+          --runner=$ImageOS ($RUNNER_ARCH)
+          --output=.build/VALIDATION.md
+          ARGS
+          python3 station-desk/scripts/write-validation.py @.build/validation-args \
+            --dmg-sha256=".build/releases/Station-Desk-$STATION_VERSION-universal.dmg.sha256" 2>&1 | tee .build/ci-validation.log
       - name: Publish milestone installer
         if: github.event_name != 'pull_request'
         shell: bash
@@ -94,16 +112,41 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           tag="station-desk-$STATION_VERSION"
+          record=station-desk/tests/VALIDATION.md
+          on_main="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/$record?ref=main")"
           if gh release view "$tag" >/dev/null 2>&1; then
-            echo "::notice::Release $tag already exists, so nothing was published. Increase the app version to publish a new release."
-            exit 0
+            if grep -qxF "# Validation — Station Desk $STATION_VERSION" <<<"$on_main"; then
+              echo "::notice::Release $tag already exists, so nothing was published. Increase the app version to publish a new release."
+              exit 0
+            fi
+            # The release has no validation record yet. Record this run's checks
+            # only if it built the same app that was published.
+            published="$(gh release view "$tag" --json targetCommitish --jq .targetCommitish)"
+            git fetch --quiet --depth=1 origin "$published"
+            if ! git diff --quiet FETCH_HEAD "$GITHUB_SHA" -- station-desk \
+                 ':(exclude,glob)station-desk/**/*.md' ':(exclude)station-desk/tests' ':(exclude)station-desk/scripts/write-validation.py'; then
+              echo "::error file=$record::Release $tag has no validation record, and the app source has changed since it was published. Increase the app version to publish and record a new release."
+              exit 1
+            fi
+            gh release download "$tag" -p '*.sha256' -D .build/published --clobber
+            python3 station-desk/scripts/write-validation.py @.build/validation-args \
+              --dmg-sha256=".build/published/Station-Desk-$STATION_VERSION-universal.dmg.sha256" --published-commit="$published"
+          else
+            gh release create "$tag" \
+              ".build/releases/Station-Desk-$STATION_VERSION-universal.dmg" \
+              ".build/releases/Station-Desk-$STATION_VERSION-universal.dmg.sha256" \
+              --target "$GITHUB_SHA" --latest \
+              --title "Station Desk $STATION_VERSION" \
+              --notes-file station-desk/RELEASE-NOTES.md
           fi
-          gh release create "$tag" \
-            ".build/releases/Station-Desk-$STATION_VERSION-universal.dmg" \
-            ".build/releases/Station-Desk-$STATION_VERSION-universal.dmg.sha256" \
-            --target "$GITHUB_SHA" --latest \
-            --title "Station Desk $STATION_VERSION" \
-            --notes-file station-desk/RELEASE-NOTES.md
+          # Commit the record to main. Commits made with the workflow token do
+          # not start another run.
+          current="$(gh api "repos/$GITHUB_REPOSITORY/contents/$record?ref=main" --jq .sha)"
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$record" \
+            -f message="Record Station Desk $STATION_VERSION validation" \
+            -f content="$(base64 < .build/VALIDATION.md | tr -d '\n')" \
+            -f sha="$current" -f branch=main --jq .commit.html_url \
+            || { echo "::error file=$record::Release $tag is published, but its validation record could not be committed to main."; exit 1; }
       # Put the first error lines on the run summary, so a failure can be
       # diagnosed without downloading the full log.
       - name: Show the first errors
@@ -135,5 +178,6 @@ jobs:
           path: |
             .build/test-results/
             .build/playlist-evaluation.log
+            .build/VALIDATION.md
             .build/ci-*.log
           retention-days: 14
