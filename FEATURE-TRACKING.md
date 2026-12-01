@@ -6,12 +6,12 @@ This document tracks decisions and implementation status for Station Desk and th
 
 ### Ready to work on
 
-- [x] **Expire dated Journalism files.** A filename in the Journalism folder that starts with a valid `YYYY.MM.DD` date carries its expiry date. The file airs through that date; when rotation next selects it afterwards it moves to `Archive/YYYY/` outside the active Journalism folder and is skipped. The original audio and filename are kept; nothing is deleted. Implemented in Station Desk 0.2.4, replacing the 0.2.1 behavior that archived every dated file when the folder was scanned.
+- [x] **Expire dated Journalism files.** A filename in the Journalism folder that starts with a valid `YYYY.MM.DD` date carries its expiry date. The file airs through that date; when rotation next selects it afterwards it moves to `Archive/YYYY/` outside the active Journalism folder and is skipped. The original audio and filename are kept; nothing is deleted. Shipped in Station Desk 0.2.4, replacing the 0.2.1 behavior that archived every dated file when the folder was scanned.
 - [x] **Add output compression/mastering.** Shipped in Station Desk 0.2.0 build 9. A stereo-linked soft-knee compressor processes the complete broadcast mix, including the microphone, with persistent controls and documented defaults. **Still needed:** listen on the station setup and adjust the defaults if needed. Folder-specific processing settings are a future feature and are out of scope for this pass.
 - [x] **Fill missing artist metadata from the containing folder.** Shipped in Station Desk 0.2.0 build 6. Embedded artist metadata is preserved; the parent folder name is used when it is missing.
 - [x] **Purge expired published updates.** Now-playing expires publicly after 90 seconds without updates. History is filtered to one hour and a scheduled worker purge removes expired rows from D1 even when the broadcaster stops sending updates.
 
-- [x] **Pick up new files while running.** Implemented in Station Desk 0.2.3 (not yet built or released). Rotation folders are rechecked about every 30 seconds in the background, so files synced from another computer through iCloud Drive join the library without a relaunch. **Still needed:** build, run the native test suite, and confirm on the broadcast Mac with a real iCloud folder.
+- [x] **Pick up new files while running.** Shipped in Station Desk 0.2.3. Rotation folders are rechecked about every 30 seconds in the background, so files synced from another computer through iCloud Drive join the library without a relaunch. **Still needed:** confirm on the broadcast Mac with a real iCloud folder.
 
 ### Not ready to work on
 
@@ -24,6 +24,10 @@ This document tracks decisions and implementation status for Station Desk and th
 - [x] **Show now playing and the last hour of history.** Shipped on the static site. The page shows current playback and filters actual history to the previous hour; upcoming queue choices remain private. Feed storage is purged to one hour as well; see the purge item above.
 - [x] **Link the message group.** The static site links to the KRSJ Google Group at `https://groups.google.com/g/krsj`. The `/members` URL was rejected because it opened a member-list view.
 
+## C. Keep the release record accurate
+
+- [x] **Write the validation record automatically.** Each build writes `station-desk/tests/VALIDATION.md` from its own test results, and publishing a new release commits it to `main`, so the record always describes the latest release without a manual step.
+
 ## Completion checks
 
 - Journalism files stay in rotation through the date in their filename and are archived, recoverable, the next time rotation selects them after it; other filenames are unaffected.
@@ -32,6 +36,7 @@ This document tracks decisions and implementation status for Station Desk and th
 - Expired history is removed from persistent feed storage and public responses, including after publishing stops; public retention is one hour.
 - The site continues to display current playback and only history from the previous hour.
 - The Google Group join link opens the group's join flow with the intended membership settings.
+- `station-desk/tests/VALIDATION.md` names the latest published release, its workflow run, and its installer checksum.
 
 ## Related implementation notes
 
