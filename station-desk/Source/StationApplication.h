@@ -156,36 +156,42 @@ private:
 };
 
 class StationCompressorControls final : public Component {
+    friend class StationFeatureTests;
 public:
     struct Values {
         bool enabled;
         float threshold, ratio, attack, release, makeup;
     };
 
-    StationCompressorControls(Values initial, std::function<void(Values)> onApply)
+    // onChange(values, persist): applied to the broadcast at once; persist is false
+    // while a slider is being dragged so the settings file is not rewritten per pixel.
+    StationCompressorControls(Values initial, std::function<void(Values, bool)> onApply)
         : values(initial), apply(std::move(onApply)) {
         setSize(680, 385);
         addAndMakeVisible(enabled);
         enabled.setButtonText("Enable compressor");
         enabled.setColour(ToggleButton::textColourId, Colour(0xffe1ecef));
         enabled.setToggleState(values.enabled, dontSendNotification);
-        enabled.onClick = [this] { values.enabled = enabled.getToggleState(); };
+        enabled.onClick = [this] { push(true); };
 
-        label(instructions, "Stereo-linked soft knee · changes take effect when you click Apply", 13);
+        label(instructions, "Stereo-linked soft knee · changes are live on air as you move them", 13);
         addSlider(threshold, thresholdLabel, "Threshold (dBFS)", -30.0, 0.0, 0.5, values.threshold, " dB");
         addSlider(ratio, ratioLabel, "Ratio", 1.0, 10.0, 0.1, values.ratio, ":1");
         addSlider(attack, attackLabel, "Attack (ms)", 1.0, 100.0, 1.0, values.attack, " ms");
         addSlider(release, releaseLabel, "Release (ms)", 20.0, 500.0, 5.0, values.release, " ms");
         addSlider(makeup, makeupLabel, "Makeup gain (dB)", 0.0, 12.0, 0.5, values.makeup, " dB");
-        addAndMakeVisible(applyButton);
-        applyButton.setButtonText("Apply");
-        applyButton.onClick = [this] {
-            values = { enabled.getToggleState(), float(threshold.getValue()), float(ratio.getValue()),
-                       float(attack.getValue()), float(release.getValue()), float(makeup.getValue()) };
-            if (apply) apply(values);
-            result.setText("Applied and saved.", dontSendNotification);
+        for (auto* s : sliders) {
+            s->onValueChange = [this, s] { push(!s->isMouseButtonDown()); };
+            s->onDragEnd = [this] { push(true); };
+        }
+        addAndMakeVisible(reset);
+        reset.setButtonText("Defaults");
+        reset.onClick = [this] {
+            threshold.setValue(-12.0, dontSendNotification); ratio.setValue(2.0, dontSendNotification);
+            attack.setValue(10.0, dontSendNotification); release.setValue(100.0, dontSendNotification);
+            makeup.setValue(0.0, dontSendNotification); push(true);
         };
-        label(result, "Changes are saved to this computer.", 12);
+        label(result, "Settings are saved to this computer.", 12);
     }
 
     void paint(Graphics& g) override { g.fillAll(Colour(0xff192631)); }
@@ -198,20 +204,26 @@ public:
             captions[size_t(i)]->setBounds(24, 88 + i * rowHeight, 150, 28);
             sliders[size_t(i)]->setBounds(180, 88 + i * rowHeight, getWidth() - 204, 28);
         }
-        applyButton.setBounds(24, getHeight() - 48, 100, 30);
+        reset.setBounds(24, getHeight() - 48, 100, 30);
         result.setBounds(140, getHeight() - 48, getWidth() - 164, 30);
     }
 
 private:
     Values values;
-    std::function<void(Values)> apply;
+    std::function<void(Values, bool)> apply;
     ToggleButton enabled;
     Label instructions, result;
     Slider threshold, ratio, attack, release, makeup;
     Label thresholdLabel, ratioLabel, attackLabel, releaseLabel, makeupLabel;
     std::array<Slider*, 5> sliders {{&threshold, &ratio, &attack, &release, &makeup}};
     std::array<Label*, 5> captions {{&thresholdLabel, &ratioLabel, &attackLabel, &releaseLabel, &makeupLabel}};
-    TextButton applyButton;
+    TextButton reset;
+
+    void push(bool persist) {
+        values = { enabled.getToggleState(), float(threshold.getValue()), float(ratio.getValue()),
+                   float(attack.getValue()), float(release.getValue()), float(makeup.getValue()) };
+        if (apply) apply(values, persist);
+    }
 
     void label(Label& l, const String& text, float size) {
         addAndMakeVisible(l); l.setText(text, dontSendNotification); l.setFont(Font(size));
@@ -327,10 +339,10 @@ public:
         button(compressorControls,"Compressor: ON · GR 0.0 dB",[this] {showCompressorSettings();});
         compressorControls.setTooltip("Broadcast compressor for the complete mix, including the microphone.");
         for(auto* combo:{&programRoute,&cueRoute,&micRoute})addAndMakeVisible(combo);
-        programRoute.setTextWhenNothingSelected("Broadcast output pair");cueRoute.setTextWhenNothingSelected("Headphone output pair");micRoute.setTextWhenNothingSelected("Microphone input");
+        programRoute.setTextWhenNothingSelected("Broadcast output pair");cueRoute.setTextWhenNothingSelected("Headphone output pair");micRoute.setTextWhenNothingSelected("Microphone input");micRoute.setTextWhenNoChoicesAvailable("Start audio to list inputs");
         programRoute.onChange=[this] {engine.programPair=programRoute.getSelectedId()-1;save();};
         cueRoute.onChange=[this] {engine.cuePair=cueRoute.getSelectedId()-1;save();};
-        micRoute.onChange=[this] {engine.micInput=micRoute.getSelectedId()-1;save();};
+        micRoute.onChange=[this] {int input=micRoute.getSelectedId()-1;if(input>=0)enableInput(input);engine.micInput=input;save();};
         label(routing,"Headphone audio requires a separate output pair.",13);
         label(automationTitle,"FOLDER ROTATION",16);
         for(int i=0;i<4;++i) {
@@ -627,12 +639,12 @@ private:
                          engine.compressorRatio.load(), engine.compressorAttack.load(),
                          engine.compressorRelease.load(), engine.compressorMakeup.load() };
         auto safe = Component::SafePointer<StationPanel>(this);
-        auto* content = new StationCompressorControls(initial, [safe](Values v) {
+        auto* content = new StationCompressorControls(initial, [safe](Values v, bool persist) {
             if (!safe) return;
             auto& e = safe->engine;
             e.compressorEnabled = v.enabled; e.compressorThreshold = v.threshold; e.compressorRatio = v.ratio;
             e.compressorAttack = v.attack; e.compressorRelease = v.release; e.compressorMakeup = v.makeup;
-            safe->save();
+            if (persist) safe->save();
         });
         DialogWindow::LaunchOptions options;
         options.content.setOwned(content); options.dialogTitle = "Broadcast compressor";
@@ -648,8 +660,23 @@ private:
         programRoute.clear(dontSendNotification);cueRoute.clear(dontSendNotification);micRoute.clear(dontSendNotification);
         auto outs=d->getOutputChannelNames(),ins=d->getInputChannelNames();auto enabledOut=d->getActiveOutputChannels(),enabledIn=d->getActiveInputChannels();
         for(int i=0;i+1<outs.size();i+=2)if(enabledOut[i]&&enabledOut[i+1]) {String name=String(i+1)+"–"+String(i+2)+": "+outs[i]+" / "+outs[i+1];programRoute.addItem("FM "+name,i+1);cueRoute.addItem("Phones "+name,i+1);}
-        for(int i=0;i<ins.size();++i)if(enabledIn[i])micRoute.addItem(ins[i],i+1);
+        // List every input the device has. An input that is switched off in the
+        // device settings is switched on when it is chosen, so it is never hidden.
+        for(int i=0;i<ins.size();++i)micRoute.addItem(String(i+1)+": "+ins[i]+(enabledIn[i]?String():String(" (off, choose to turn on)")),i+1);
+        micRoute.setTextWhenNoChoicesAvailable(ins.isEmpty()?"No input device: choose one in Audio device…":"Microphone input");
         programRoute.setSelectedId(p+1,dontSendNotification);cueRoute.setSelectedId(c+1,dontSendNotification);micRoute.setSelectedId(m+1,dontSendNotification);
+    }
+    void enableInput(int input) {
+        auto setup=engine.devices.getAudioDeviceSetup();
+        if(setup.inputChannels[input]&&!setup.useDefaultInputChannels)return;
+        if(setup.useDefaultInputChannels) {
+            if(auto* d=engine.devices.getCurrentAudioDevice()) setup.inputChannels=d->getActiveInputChannels();
+            setup.useDefaultInputChannels=false;
+            if(setup.inputChannels[input])return;
+        }
+        setup.inputChannels.setBit(input);
+        auto error=engine.devices.setAudioDeviceSetup(setup,true);
+        if(error.isNotEmpty())status.setText("Could not turn on that input: "+error,dontSendNotification);
     }
     static String timeText(double seconds) {int n=int(std::max(0.0,seconds));return String(n/60).paddedLeft('0',2)+":"+String(n%60).paddedLeft('0',2);}
     void timerCallback() override {
@@ -742,7 +769,7 @@ private:
 class StationApplication : public JUCEApplication {
 public:
     const String getApplicationName() override {return "Station Desk";}
-    const String getApplicationVersion() override {return "0.2.4";}
+    const String getApplicationVersion() override {return "0.2.5";}
     bool moreThanOneInstanceAllowed() override {
 #if STATION_DESK_TESTS
         // Isolated test processes must not forward their command line to a running operator app.
@@ -840,7 +867,7 @@ public:
     void systemRequestedQuit() override {quit();}
     class Window : public DocumentWindow {
     public:
-        Window():DocumentWindow("Station Desk 0.2.4",Colour(0xff101820),DocumentWindow::allButtons) {
+        Window():DocumentWindow("Station Desk 0.2.5",Colour(0xff101820),DocumentWindow::allButtons) {
             setUsingNativeTitleBar(true);setContentOwned(new StationPanel,true);setResizable(false,false);centreWithSize(getWidth(),getHeight());setVisible(true);
         }
         void closeButtonPressed() override {JUCEApplication::getInstance()->systemRequestedQuit();}

@@ -1,3 +1,9 @@
+## Station Desk 0.2.5
+
+**Microphone input list.** The microphone list now shows every input on the selected audio device, not only the inputs already switched on in Audio device settings. An input that is off is marked "(off, choose to turn on)"; choosing it turns it on (audio restarts briefly). If the device has no inputs at all, the list says to choose an input device under Audio device…, and before Start audio it says to start audio first.
+
+**Compressor controls are live.** Moving a compressor slider or the enable switch now changes the broadcast immediately; there is no Apply button. A Defaults button restores −12 dBFS, 2:1, 10 ms, 100 ms and 0 dB. Settings are still saved between launches. The defaults are deliberately gentle (about 0–2 dB of gain reduction on typical mastered music); for audible levelling start near −24 dBFS, 4:1, then raise makeup gain until the level is back up.
+
 ## Station Desk 0.2.4
 
 A date at the start of a Journalism file name (`YYYY.MM.DD`) is now treated as that item's expiry date. The item stays in rotation through that date, in station time. When rotation next reaches it after that, it is moved to `Archive/YYYY/` beside the Journalism folder and skipped. Files are no longer archived just for having a date in their name, and scanning a folder archives nothing. Files without a leading date never expire.

@@ -154,8 +154,11 @@ public:
             t.check(near(d->samples()[2],.2f)&&near(d->samples()[0],.1f),"routing.swapped_program_and_cue");
             e->devices.closeAudioDevice();t.check(!e->audioRunning,"device.close_updates_status");
             t.check(e->startAudio().isEmpty()&&e->remoteOn,"device.restart_preserves_remote_selection");
-            d=dynamic_cast<Device*>(e->devices.getCurrentAudioDevice());Thread::sleep(30);
-            t.check(near(d->samples()[2],.2f),"device.restart_no_local_leak");
+            d=dynamic_cast<Device*>(e->devices.getCurrentAudioDevice());
+            // Wait for fresh blocks rather than a fixed sleep: a slow runner may not have
+            // produced output 30 ms after the restart, which made this check intermittent.
+            const int restartBlocks=d?d->blocks.load():0;
+            t.check(d&&t.wait([&]{return d->blocks.load()>=restartBlocks+5;})&&near(d->samples()[2],.2f),"device.restart_no_local_leak");
             e->micOn=false;e->duck=false;e->programPair=0;e->cuePair=2;e->selectRemote(false);
             t.check(t.wait([&]{return e->position>held+.03&&e->programPeak>.01;}),"source.return_resumes_local");
             for(auto ext:{"aiff","flac","ogg","mp3","m4a"}) {
@@ -238,6 +241,23 @@ public:
             p->updateRoutes();t.check(p->programRoute.getNumItems()==2&&p->micRoute.getNumItems()==2,"routing.device_choices");
             p->programRoute.setSelectedId(3,sendNotificationSync);p->cueRoute.setSelectedId(1,sendNotificationSync);p->micRoute.setSelectedId(2,sendNotificationSync);
             t.check(e.programPair==2&&e.cuePair==0&&e.micInput==1,"routing.controls_update_engine");
+            {   // An input switched off in the device settings is still offered, and choosing it switches it on.
+                auto setup=e.devices.getAudioDeviceSetup();setup.useDefaultInputChannels=false;setup.inputChannels.clear();setup.inputChannels.setBit(0);
+                t.check(e.devices.setAudioDeviceSetup(setup,true).isEmpty()&&!e.devices.getCurrentAudioDevice()->getActiveInputChannels()[1],"routing.input_can_be_switched_off");
+                p->updateRoutes();t.check(p->micRoute.getNumItems()==2,"routing.inactive_input_listed");
+                p->micRoute.setSelectedId(1,dontSendNotification);p->micRoute.setSelectedId(2,sendNotificationSync);
+                t.check(e.micInput==1&&e.devices.getCurrentAudioDevice()->getActiveInputChannels()[1],"routing.choosing_inactive_input_enables_it");
+                if(!e.startAudio().isEmpty())t.check(false,"routing.audio_restarts_after_enabling_input");
+            }
+            {   // Compressor controls reach the engine as they move, with no Apply step.
+                StationCompressorControls::Values got{};bool persisted=false;int calls=0;
+                StationCompressorControls c({true,-12,2,10,100,0},[&](StationCompressorControls::Values v,bool persist){got=v;persisted=persist;++calls;});
+                c.threshold.setValue(-24.0,sendNotificationSync);
+                t.check(calls==1&&near(got.threshold,-24)&&persisted,"compressor.slider_applies_live");
+                c.enabled.setToggleState(false,dontSendNotification);c.enabled.onClick();
+                t.check(calls==2&&!got.enabled,"compressor.toggle_applies_live");
+                c.reset.onClick();t.check(calls==3&&near(got.threshold,-12)&&near(got.ratio,2),"compressor.defaults_restore");
+            }
             p->localVolume.setValue(.31,sendNotificationSync);p->remoteVolume.setValue(.42,sendNotificationSync);p->micVolume.setValue(.53,sendNotificationSync);p->cueVolume.setValue(.64,sendNotificationSync);p->crossfade.setValue(2.3,sendNotificationSync);
             t.check(near(e.localLevel,.31)&&near(e.remoteLevel,.42)&&near(e.micLevel,.53)&&near(e.headphones,.64)&&near(e.fade,2.3),"levels.controls_update_engine");
             auto snapshot=JSON::toString(p->feedSnapshot());
