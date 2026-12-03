@@ -154,8 +154,10 @@ public:
             t.check(near(d->samples()[2],.2f)&&near(d->samples()[0],.1f),"routing.swapped_program_and_cue");
             e->devices.closeAudioDevice();t.check(!e->audioRunning,"device.close_updates_status");
             t.check(e->startAudio().isEmpty()&&e->remoteOn,"device.restart_preserves_remote_selection");
-            d=dynamic_cast<Device*>(e->devices.getCurrentAudioDevice());Thread::sleep(30);
-            t.check(near(d->samples()[2],.2f),"device.restart_no_local_leak");
+            d=dynamic_cast<Device*>(e->devices.getCurrentAudioDevice());
+            // Wait for fresh blocks rather than a fixed sleep: a slow runner may not have
+            // produced output 30 ms after the restart, which made this check intermittent.
+            t.check(d&&t.wait([&]{return d->blocks.load()>=5&&near(d->samples()[2],.2f);}),"device.restart_no_local_leak");
             e->micOn=false;e->duck=false;e->programPair=0;e->cuePair=2;e->selectRemote(false);
             t.check(t.wait([&]{return e->position>held+.03&&e->programPeak>.01;}),"source.return_resumes_local");
             for(auto ext:{"aiff","flac","ogg","mp3","m4a"}) {
