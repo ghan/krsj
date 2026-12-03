@@ -157,7 +157,7 @@ public:
             d=dynamic_cast<Device*>(e->devices.getCurrentAudioDevice());
             // Wait for fresh blocks rather than a fixed sleep: a slow runner may not have
             // produced output 30 ms after the restart, which made this check intermittent.
-            t.check(d&&t.wait([&]{return d->blocks.load()>=5&&near(d->samples()[2],.2f);}),"device.restart_no_local_leak");
+            t.check(d&&t.wait([&]{return d->blocks.load()>=5;})&&near(d->samples()[2],.2f),"device.restart_no_local_leak");
             e->micOn=false;e->duck=false;e->programPair=0;e->cuePair=2;e->selectRemote(false);
             t.check(t.wait([&]{return e->position>held+.03&&e->programPeak>.01;}),"source.return_resumes_local");
             for(auto ext:{"aiff","flac","ogg","mp3","m4a"}) {
