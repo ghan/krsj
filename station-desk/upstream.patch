@@ -43,7 +43,7 @@ index a8e35c0..a459361 100644
     endif()
  
      juce_add_plugin("${target_name}"
-+        VERSION "0.2.4"
++        VERSION "0.2.5"
          IS_SYNTH "${is_instrument}"
          NEEDS_MIDI_INPUT TRUE
          NEEDS_MIDI_OUTPUT TRUE
@@ -72,7 +72,7 @@ index a8e35c0..a459361 100644
          JUCE_WEB_BROWSER=0
          JUCE_USE_CURL=0
          JUCE_VST3_CAN_REPLACE_VST2=0
-@@ -621,11 +623,17 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
+@@ -621,11 +623,18 @@ function(sono_add_custom_plugin_target target_name product_name formats is_instr
  endfunction()
  
  # most of the targets
@@ -85,6 +85,7 @@ index a8e35c0..a459361 100644
  # add VSTi target
 -sono_add_custom_plugin_target(SonoBusInst "SonoBusInstrument" "VST3" TRUE  "IBus")
 +# Instrument target omitted for Station Desk.
++target_sources(SonoBus PRIVATE Source/StationCloud.mm)
 +
  
 +# Test helpers are compiled only into an explicitly requested test build.

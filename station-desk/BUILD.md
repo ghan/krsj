@@ -9,7 +9,7 @@ bash station-desk/scripts/package-dmg.sh \
   .build/releases
 ```
 
-The default is a universal Apple silicon/Intel build. `STATION_UNIVERSAL=OFF` makes a native-only development build. Optional variables: `STATION_CMAKE`, `STATION_SDK`, `STATION_SOURCE_DIR`, `STATION_BUILD_DIR`, `STATION_JOBS`.
+After a release version change, set both `STATION_SOURCE_DIR` and `STATION_BUILD_DIR` to fresh paths under `.build` and use those paths in the commands below. The default is a universal Apple silicon/Intel build. `STATION_UNIVERSAL=OFF` makes a native-only development build. Optional variables: `STATION_CMAKE`, `STATION_SDK`, `STATION_SOURCE_DIR`, `STATION_BUILD_DIR`, `STATION_JOBS`.
 
 For the Command Line Tools rather than a selected Xcode installation, set `DEVELOPER_DIR=/Library/Developer/CommandLineTools` and `STATION_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk`.
 

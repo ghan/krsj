@@ -27,8 +27,8 @@ These assertions describe the present implementation. They are not independent p
 | Clock | Display America/Los_Angeles station time. Intervals include their start and exclude their end. A boundary exactly at an end belongs to the next row. |
 | Formats | The decoder tests cover WAV, AIFF, FLAC, Ogg/Vorbis, MP3, and M4A/AAC. An extension alone does not establish codec support. Ogg fixtures explicitly contain Vorbis. |
 | Metadata | Prefer available title/artist tags; fall back to filename for title and containing folder for a missing artist. No inferred remote song names. |
-| Live folders | Check rotation folders about every 30 seconds off the message thread. Arrivals join the current shuffle cycle at a random position; removals leave it; queued rows are untouched. Read a new file only after its size and date are unchanged across two checks. An unavailable folder keeps its last list. |
-| Journalism expiry | A leading `YYYY.MM.DD` in a Journalism file name is an expiry date: air through that day, then archive to `Archive/YYYY/` and skip when rotation next selects the file. Never archive at scan. Undated files do not expire. |
+| Live folders | Check every three seconds in the background. Stable arrivals take the next unprotected slot of the same category. Music added within seven days gets triple shuffle weight. Unavailable roots retain their last snapshot. |
+| Journalism expiry | A leading `YYYY.MM.DD` is inclusive in station time. Background cleanup archives expired files even with the rule off. Never overwrite a collision. Skip expired queue and resume entries. |
 | Bad files | Exclude unreadable files from scans or skip them during advance. Stop with a visible status if no playable local source remains. |
 | Group controls | Require a nonempty group name; report a pending connection timeout after 15 seconds. Joining a group does not automatically put a newly arrived DJ on air. |
 | Remote isolation | Only the operator-selected peer is mixed into the remote source. New/unselected peers begin muted. Local program and microphone are not sent back to the remote DJ. |

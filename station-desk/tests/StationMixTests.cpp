@@ -40,6 +40,17 @@ int main() {
         linear &= near(m.program(l*.5f,r*.5f,v*.5f,lg,rg),a*.5f,.00001f);
     }
     check(finite,"mix.random_finite");check(bounded,"mix.random_envelopes_bounded");check(linear,"mix.signal_linearity");
+    StationCompressor compressor;
+    compressor.reset(48000);
+    auto compress=[&](float l, float r, bool enabled=true) {return compressor.process(l,r,enabled,-12,2,10,100,0);};
+    auto raw=compress(.8f,-.4f,false);
+    check(raw[0]==.8f&&raw[1]==-.4f&&compressor.gainReductionDb==0,"compressor.bypass_is_transparent");
+    std::array<float,2> processed {};
+    for(int i=0;i<48000;++i)processed=compress(1,-.5f);
+    check(near(compressor.gainReductionDb,6,.02f)&&near(processed[0],.5012f),"compressor.steady_gain_reduction");
+    check(near(processed[1],-.5f*processed[0]),"compressor.stereo_link_preserves_balance");
+    for(int i=0;i<48000;++i)processed=compress(.01f,.02f);
+    check(near(processed[1],.02f)&&compressor.gainReductionDb==0,"compressor.releases_after_loud_audio");
     std::cout<<"SUMMARY "<<passed<<" passed "<<failed<<" failed\n";
     return failed?1:0;
 }

@@ -1,4 +1,30 @@
-# Validation — October 24, 2026
+# Station Desk 0.2.5 validation and audit — December 19, 2026
+
+The universal macOS test build passed 224 checks locally with isolated preferences, generated audio and a simulated audio device. All 10 playback-feed tests passed. The five scheduler fault injections were detected by their intended assertions. The silent negative control correctly failed the three checks that require audible output.
+
+| Suite | Passed |
+|---|---:|
+| Mixer and compressor | 34 |
+| Playlist and history | 58 |
+| Native features | 116 |
+| Audio regressions | 14 |
+| Native window | 2 |
+| Feed worker | 10 |
+
+## Findings fixed in this release
+
+- The old watcher waited up to two 30-second intervals, remembered failed reads indefinitely and queued arrivals behind the hour already chosen. A running native test now copies audio into a watched folder, observes promotion without forcing a scan, and verifies the next real decoder EOF plays it. Other tests cover changing files, unchanged failed reads, priority, cadence, paused playback, manual edits, an unavailable root and recovery from an empty station.
+- Expiry depended on selection. Paused and restored reports could bypass it. Tests cover the date boundary with a simulated station date, nested folders, disabled rules, conflicts, retry, edited rows, resume and restore. A parent Music folder excludes Journalism and its archive.
+- Empty rotation retained an old audio source. Extremely short clips could consume unbounded queue memory. Shuffle restore reopened files and searched the library once per choice. The app now detaches stale audio, bounds queue size and uses an index at startup.
+- The production build exposed two diagnostic entry points. They now require the test build. Tests clear publisher environment overrides. Compressor checks exercise bypass, steady gain reduction, stereo balance and release.
+
+## Operational limits
+
+No real iCloud account, physical broadcast device, live SonoBus peer or deployed Cloudflare endpoint was exercised. Verify remote iCloud delivery, output routing, website updates and compressor sound on the broadcast Mac. A remote DJ disconnect still needs operator intervention. Scanning a selected folder and the initial library load still run synchronously. A very large library can delay startup. Live rescans run in the background.
+
+## Earlier validation
+
+### October 24, 2026
 
 170 app/model/audio/window checks passed, plus 8 hosted-feed tests. Five deliberately introduced scheduler defects were rejected by their intended behavioral assertions.
 
@@ -25,7 +51,7 @@ Cloudflare account provisioning, D1 migration, endpoint credentials, and live ap
 
 Behavioral authority and remaining assumptions: [SPEC.md](../SPEC.md). Full local logs are generated under `.build/test-results/final`; CI preserves logs as a workflow artifact.
 
-## Evaluated source hashes
+### Evaluated source hashes
 
 - `Source/StationApplication.h`: `af751519a8f91ba0bc5bd10677905ff4647c1914af23db2b4a8874cfcb19d144`
 - `Source/StationPlaylist.h`: `6900612ceba7c699fd6fa1788a7a0e3365c04f90b4457bf9c1ce3f72208e0029`
@@ -40,7 +66,7 @@ A fresh pinned upstream archive plus the checked-in patch and overlay reproduced
 
 The first hosted Intel run passed the queue checks but failed the Ogg decoder check. The fixture had relied on FFmpeg's build-dependent default codec for the Ogg container. Fixtures now explicitly encode native Vorbis and independently verify its identification header before decoder checks. The fresh local run passed all 170 checks with that fixture. The corrected hosted rerun passed and the installer was published after all gates completed.
 
-## Published installer
+### Published installer
 
 [Station Desk 0.2.0 universal DMG](https://github.com/ghan/krsj/releases/download/station-desk-0.2.0-4/Station-Desk-0.2.0-universal.dmg)
 

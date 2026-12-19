@@ -126,33 +126,70 @@ int main() {
     {
         // Files arriving in a watched folder while the station is running.
         auto p = example(); p.fill();
-        std::vector<uint64_t> before; for (const auto& t : p.upcoming) before.push_back(t.slot);
-        auto bagBefore = p.bags[0];
-        p.refreshLibrary(0, {music("A"), music("B"), music("C"), music("D"), music("New")});
-        std::vector<uint64_t> after; for (const auto& t : p.upcoming) after.push_back(t.slot);
-        check(before == after, "refresh.arriving_file_leaves_visible_queue_untouched");
-        auto without = p.bags[0];
-        without.erase(std::remove_if(without.begin(), without.end(), [](const Track& t) {return t.path == "New";}), without.end());
-        bool sameOrder = without.size() == bagBefore.size() && without.size() + 1 == p.bags[0].size();
-        for (size_t i = 0; sameOrder && i < without.size(); ++i) sameOrder = without[i].path == bagBefore[i].path;
-        check(sameOrder, "refresh.arriving_file_joins_current_cycle_without_reshuffling_it");
-        bool played = false;
-        for (int i = 0; i < 40 && !played; ++i) { p.advance(1); played = p.current->path == "New"; }
-        for (const auto& t : p.upcoming) played = played || t.path == "New";
-        check(played, "refresh.arriving_file_is_scheduled");
-        p.refreshLibrary(0, {music("A"), music("B"), music("C"), music("D"), music("New")});
-        check(std::count_if(p.bags[0].begin(), p.bags[0].end(), [](const Track& t) {return t.path == "New";}) <= 1
-              && p.libraries[0].size() == 5, "refresh.unchanged_folder_adds_nothing");
+        const auto original = p.upcoming.front();
+        auto updated = p.libraries[0];
+        updated.push_back(music("New"));
+        p.refreshLibrary(0, updated);
+        check(p.upcoming[0].path == "New" && p.upcoming[1].slot == original.slot,
+              "refresh.new_music_gets_next_slot_and_displaced_track_is_kept");
+        check(p.upcoming[2].path == "promo", "refresh.preserves_insert_cadence");
+        std::set<std::string> firstCycle;
+        for (const auto& row : p.upcoming) if (!row.category && !firstCycle.insert(row.path).second) break;
+        check(firstCycle.size() == 5, "refresh.no_repeats_before_expanded_cycle_finishes");
+        const auto before = p.upcoming;
+        p.refreshLibrary(0, updated);
+        check(before.size() == p.upcoming.size() && std::equal(before.begin(), before.end(), p.upcoming.begin(),
+              [](const Track& a, const Track& b){return a.slot == b.slot;}), "refresh.unchanged_folder_adds_nothing");
         p.refreshLibrary(0, {music("A"), music("B")});
         check(p.libraries[0].size() == 2 && std::none_of(p.bags[0].begin(), p.bags[0].end(),
               [](const Track& t) {return t.path != "A" && t.path != "B";}), "refresh.removed_files_leave_library_and_cycle");
-        p.upcoming.clear(); p.protectedPrefix = 0; p.fill();
+
         check(std::all_of(p.upcoming.begin(), p.upcoming.end(), [](const Track& t) {
             return t.category != 0 || t.path == "A" || t.path == "B";}), "refresh.removed_files_are_not_chosen_again");
         Playlist first(3); first.refreshLibrary(0, {music("Only", 600)}); first.fill();
         check(first.upcoming.size() == 6, "refresh.first_files_start_an_empty_station");
         Playlist bad(3); bad.refreshLibrary(0, {music("Zero", 0)});
         check(bad.libraries[0].empty() && bad.bags[0].empty(), "refresh.rejects_invalid_durations");
+    }
+    {
+        auto p = example(); p.fill(); p.advance(0); p.advance(240);
+        auto held = p.current->slot;
+        auto updated = p.libraries[0];
+        auto first = music("Older arrival"), last = music("Latest arrival");
+        first.added = 10; last.added = 20;
+        updated.push_back(last); updated.push_back(first);
+        p.refreshLibrary(0, updated, 100);
+        check(p.current->slot == held && p.upcoming[0].category == 1 && p.upcoming[1].path == last.path
+              && p.upcoming[2].path == first.path, "refresh.held_row_and_due_promo_precede_newest_first_batch");
+        p.move(2, 0);
+        auto edited = p.upcoming;
+        updated.push_back(music("After edit"));
+        p.refreshLibrary(0, updated, 100);
+        check(p.protectedPrefix == edited.size() && std::equal(edited.begin(), edited.end(), p.upcoming.begin(),
+              [](const Track& a, const Track& b){return a.slot == b.slot;}), "refresh.respects_operator_order");
+        p.advance(100); p.advance(240);
+        check(std::any_of(p.upcoming.begin(), p.upcoming.end(), [](const Track& t){return t.path == "After edit";}),
+              "refresh.priority_survives_full_pinned_hour");
+        Playlist emptyCategory;
+        emptyCategory.setLibrary(0, {music("Song")});
+        emptyCategory.rules[1] = {2, 1};
+        emptyCategory.fill(); emptyCategory.advance(0);
+        emptyCategory.refreshLibrary(2, {{"report", "Report", "", 30, 2}}, 90);
+        check(emptyCategory.upcoming.front().path == "report", "refresh.first_report_fills_overdue_slot");
+        Playlist tiny;
+        tiny.setLibrary(0, {music("Tiny", 1.0/48000)}); tiny.fill();
+        check(tiny.upcoming.size() == 5000, "preview.tiny_file_cannot_exhaust_memory");
+    }
+    {
+        int recentFirst = 0;
+        auto fresh = music("Recent", 3600); fresh.added = double(std::time(nullptr));
+        for (int seed = 0; seed < 500; ++seed) {
+            Playlist p(seed);
+            p.setLibrary(0, {music("Old", 3600), fresh});
+            p.fill();
+            if (p.upcoming.front().path == "Recent") ++recentFirst;
+        }
+        check(recentFirst > 320 && recentFirst < 430, "shuffle.recent_music_favoured_without_excluding_older_music");
     }
     {
         // A leading YYYY.MM.DD is an expiry date: air through that day, retire afterwards.

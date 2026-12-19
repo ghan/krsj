@@ -32,6 +32,6 @@ else
   mv "$staging/source" "$source_dir"
 fi
 mkdir -p "$source_dir/Source" "$source_dir/tests"
-cp "$overlay"/Source/*.h "$source_dir/Source/"
+cp "$overlay"/Source/*.h "$overlay"/Source/*.mm "$source_dir/Source/"
 cp "$overlay"/tests/*.h "$overlay"/tests/*.cpp "$overlay"/tests/*.py "$source_dir/tests/"
 printf 'Prepared: %s\n' "$source_dir"

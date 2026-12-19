@@ -68,8 +68,9 @@ public:
         return audioRunning ? String() : "Audio device is not running. Choose an output device and try again.";
     }
     bool load(const File& file) {
+        if (!StationLibraryWatcher::available(file)) return false;
         std::unique_ptr<AudioFormatReader> reader(formats.createReaderFor(file));
-        if (!reader) return false;
+        if (!reader || reader->sampleRate <= 0 || reader->lengthInSamples <= 0) return false;
         const double rate = reader->sampleRate;
         playing = false; ended = false;
         transport.stop(); transport.setSource(nullptr);
@@ -78,6 +79,12 @@ public:
         duration = transport.getLengthInSeconds(); loadedName = file.getFileNameWithoutExtension();
         position = 0; ended = false; playing = false;
         return true;
+    }
+    void unload() {
+        playing = false;
+        transport.setSource(nullptr);
+        fileSource.reset();
+        ended = false; duration = 0; position = 0; loadedName.clear();
     }
     void play() { if (fileSource) { ended = false; transport.start(); playing = true; } }
     void pause() { transport.stop(); playing = false; }
@@ -271,8 +278,7 @@ public:
         button(feedSettings,"Website feed…",[this] { showFeedSettings(); });
         button(local,"Start rotation",[this] {
             if (!ensureAudio()) return;
-            engine.selectRemote(false);
-            if (!engine.fileSource || engine.transport.hasStreamFinished()) nextTrack(); else engine.play();
+            resumeLocal();
             syncBroadcast(); publishFeed(); save();
         });
         local.setColour(TextButton::buttonColourId,Colour(0xff087f72));
@@ -287,7 +293,7 @@ public:
             if (engine.remoteOn) {status.setText("Select local before changing playback.",dontSendNotification);return;}
             if (engine.playing) engine.pause();
             else if (ensureAudio()) {
-                if (!engine.fileSource || engine.transport.hasStreamFinished()) nextTrack(); else engine.play();
+                resumeLocal();
             }
             syncBroadcast(); publishFeed(); save();
         });
@@ -343,8 +349,8 @@ public:
                 rule.mode.onChange=[this] {rulesEdited();};rule.amount.onValueChange=[this] {rulesEdited();};
             }
         }
-        label(automationNote,"Shuffled cycles · drag to reorder · quarter-hour markers · your edits take precedence",13);
-        playlist.retire=[this](const station::Track& track) {return retireExpired(track);};
+        label(automationNote,"New files play in the next automatic slot · recent music gets priority · drag to set your own order",13);
+        playlist.retire=retireExpired;
         restore();
         auto urlOverride=SystemStats::getEnvironmentVariable("STATION_DESK_FEED_URL","");
         if(urlOverride.isNotEmpty())feedURL=urlOverride;
@@ -486,52 +492,91 @@ private:
     void chooseFolder(int i) {
         chooser.reset(new FileChooser("Choose "+categoryNames[i]+" folder",folders[i]));
         chooser->launchAsync(FileBrowserComponent::openMode|FileBrowserComponent::canSelectDirectories,
-            [safe=Component::SafePointer<StationPanel>(this),i](const FileChooser& fc) {if(!safe||!fc.getResult().isDirectory())return;safe->folders[i]=fc.getResult();safe->scan(i);safe->rotationChanged();});
+            [safe=Component::SafePointer<StationPanel>(this),i](const FileChooser& fc) {
+                if (!safe || !fc.getResult().isDirectory()) return;
+                auto old = safe->folders[i];
+                safe->folders[i] = fc.getResult();
+                safe->scan(i);
+                if (i == 2) {
+                    // A parent selected for another category must never reimport
+                    // archived news as music. Re-evaluate affected roots only.
+                    for (int c : {0, 1, 3}) {
+                        auto root = safe->folders[c];
+                        if (root != File() && (old.isAChildOf(root) || safe->folders[i].isAChildOf(root)))
+                            safe->scan(c);
+                    }
+                    safe->playlist.discardQueued([&](const station::Track& t) {
+                        return safe->reservedForJournalism(File(String(t.path)), t.category);
+                    });
+                }
+                safe->rotationChanged();
+            });
+    }
+    bool reservedForJournalism(const File& file, int category) const {
+        if (category == 2 || folders[2] == File() || folders[category] == File()) return false;
+        return folders[2].isAChildOf(folders[category])
+            && (file.isAChildOf(folders[2]) || file.isAChildOf(folders[2].getSiblingFile("Archive")));
     }
     void scan(int i) {
-        Array<File> files;if(folders[i].isDirectory())folders[i].findChildFiles(files,File::findFiles,true,wildcard());
-        std::vector<station::Track> tracks;StationLibraryWatcher::Snapshot known;
-        for(const auto& f:files) {
-            auto seen=StationLibraryWatcher::stamp(f);seen.read=true;seen.track=readTrack(f,i);
-            if(seen.track)tracks.push_back(*seen.track);
-            known[f.getFullPathName()]=std::move(seen);
+        std::vector<station::Track> tracks;
+        StationLibraryWatcher::Snapshot known;
+        int unreadable = 0;
+        const int date = StationLibraryWatcher::today();
+        if (folders[i].isDirectory()) for (const auto& f : StationLibraryWatcher::audioFiles(folders[i])) {
+            if (reservedForJournalism(f, i)) continue;
+            auto seen = StationLibraryWatcher::stamp(f);
+            if (!seen.inode) continue;
+            if (seen.local && !StationLibraryWatcher::expired(f, i, date)) {
+                seen.track = readTrack(f, i);
+                seen.read = true;
+                if (seen.track) tracks.push_back(*seen.track);
+                else ++unreadable;
+            }
+            known[f.getFullPathName()] = std::move(seen);
         }
-        int unreadable=files.size()-int(tracks.size());playlist.setLibrary(i,std::move(tracks));
-        // From here on the watcher keeps this folder current while the station runs.
-        watcher.setFolder(i,folders[i],std::move(known));showFolder(i,unreadable);
-        starved=false; // choosing a folder never starts playback by itself
+        playlist.setLibrary(i, std::move(tracks));
+        watcher.setFolder(i, folders[i], std::move(known));
+        showFolder(i, unreadable);
+        starved = false;
     }
-    void showFolder(int i,int unreadable) {
-        folderLabels[i].setText(String(playlist.libraries[i].size())+" files · "+folders[i].getFileName()+(unreadable?String::fromUTF8(" · ")+String(unreadable)+" unreadable":""),dontSendNotification);
+    void showFolder(int i, int unreadable, int archiveFailures = 0) {
+        String text = String(playlist.libraries[i].size()) + " files";
+        if (archiveFailures) text += " · " + String(archiveFailures) + " archive blocked";
+        if (unreadable) text += " · " + String(unreadable) + " unreadable";
+        folderLabels[i].setText(text + " · " + folders[i].getFileName(), dontSendNotification);
         folderLabels[i].setTooltip(folders[i].getFullPathName());
     }
-    // Files added to or removed from a rotation folder while on air, for example
-    // synced from another computer. Arrivals join the current shuffle cycle; rows
-    // already in the queue stay exactly as they are.
-    void applyLibraryUpdates() {
-        bool changed=false;
-        for(int i=0;i<4;++i)if(auto update=watcher.take(i)) {
-            playlist.refreshLibrary(i,std::move(update->tracks));showFolder(i,update->unreadable);changed=true;
-        }
-        if(!changed)return;
-        refill();save();
-        // Rotation that stopped because nothing was playable resumes when files arrive.
-        if(starved&&!engine.remoteOn&&!playlist.upcoming.empty())nextTrack();
+    static bool retireExpired(const station::Track& track) {
+        return track.category == 2 && StationLibraryWatcher::expired(File(String(track.path)), 2, StationLibraryWatcher::today());
     }
-    static int stationToday() {auto now=Time::getCurrentTime();return now.getYear()*10000+(now.getMonth()+1)*100+now.getDayOfMonth();}
-    // A Journalism file named "YYYY.MM.DD ..." may air through that date (station
-    // time). When rotation reaches it after that, it is moved to Archive/YYYY
-    // beside the Journalism folder and skipped. Nothing is deleted, and files
-    // without a leading date never expire.
-    bool retireExpired(const station::Track& track) {
-        if(track.category!=2)return false;
-        File file{String(track.path)};
-        if(!station::expiredOn(file.getFileName().toStdString(),stationToday()))return false;
-        if(folders[2].isDirectory()&&file.existsAsFile()&&file.isAChildOf(folders[2])) {
-            auto destination=folders[2].getSiblingFile("Archive").getChildFile(file.getFileName().substring(0,4)).getChildFile(file.getFileName());
-            if(!destination.existsAsFile()&&destination.getParentDirectory().createDirectory())file.moveFileTo(destination);
+    void applyLibraryUpdates() {
+        const auto oldSize = playlist.upcoming.size();
+        playlist.discardQueued(retireExpired);
+        bool changed = oldSize != playlist.upcoming.size();
+        for (int i = 0; i < 4; ++i) if (auto update = watcher.take(i)) {
+            auto& tracks = update->tracks;
+            if (i != 2 && folders[2] != File() && folders[2].isAChildOf(folders[i]))
+                tracks.erase(std::remove_if(tracks.begin(), tracks.end(), [&](const station::Track& t) {
+                    return reservedForJournalism(File(String(t.path)), i);
+                }), tracks.end());
+            playlist.refreshLibrary(i, std::move(tracks), remaining());
+            showFolder(i, update->unreadable, update->archiveFailures);
+            changed = true;
         }
-        return true;
+        if (!changed) return;
+        refill(); save();
+        if (starved && !engine.remoteOn && !playlist.upcoming.empty()) nextTrack();
+    }
+    void resumeLocal() {
+        // A paused or remote-held report can expire at midnight. Detach it
+        // before selecting local, since selectRemote(false) resumes the source.
+        if (playlist.current && retireExpired(*playlist.current)) {
+            engine.unload();
+            rejectCurrent();
+        }
+        engine.selectRemote(false);
+        if (!playlist.current || !engine.fileSource || engine.transport.hasStreamFinished()) nextTrack();
+        else engine.play();
     }
     void syncRules() {for(int i=0;i<3;++i)playlist.rules[i]={rules[i].mode.getSelectedId(),jmax(1,int(rules[i].amount.getValue()))};}
     void refill() {
@@ -555,8 +600,8 @@ private:
             auto removePath=[&](auto& tracks) {tracks.erase(std::remove_if(tracks.begin(),tracks.end(),[&](const station::Track& t){return t.path==path;}),tracks.end());};
             removePath(playlist.libraries[cat]);removePath(playlist.bags[cat]);
         }
-        playlist.upcoming.erase(std::remove_if(playlist.upcoming.begin(),playlist.upcoming.end(),[&](const station::Track& t){return t.path==path;}),playlist.upcoming.end());
-        playlist.protectedPrefix=std::min(playlist.protectedPrefix,playlist.upcoming.size());playlist.current.reset();
+        playlist.discardQueued([&](const station::Track& t) {return t.path==path;});
+        playlist.current.reset();
         watcher.forget(String(path));
     }
     void nextTrack() {
@@ -572,7 +617,7 @@ private:
             }
             rejectCurrent();elapsed=0;
         }
-        engine.pause();starved=true;refill();syncBroadcast();publishFeed();save();
+        engine.unload();starved=true;refill();syncBroadcast();publishFeed();save();
         status.setText("No playable local tracks. Choose a Music folder or add files.",dontSendNotification);
     }
     void syncBroadcast() {
@@ -662,10 +707,11 @@ private:
         String signature;int count=engine.receiver.getNumberRemotePeers();for(int i=0;i<count;++i)signature+=engine.receiver.getRemotePeerUserName(i)+"\n";
         if(signature!=peerSignature) {peerSignature=signature;peers.clear(dontSendNotification);for(int i=0;i<count;++i)peers.addItem(engine.receiver.getRemotePeerUserName(i),i+1);for(int i=0;i<count;++i)if(engine.receiver.getRemotePeerUserName(i)==selectedPeer)peers.setSelectedId(i+1,dontSendNotification);}
         for(int i=0;i<count;++i)engine.receiver.setRemotePeerLevelGain(i,engine.receiver.getRemotePeerUserName(i)==selectedPeer&&selectedPeer.isNotEmpty()?1.f:0.f);
+        if (++ticks % 10 == 0 || engine.ended) applyLibraryUpdates();
         if(!engine.remoteOn&&engine.ended.exchange(false))nextTrack();
         syncBroadcast();
-        if(++ticks%10==0) {applyLibraryUpdates();refill();queueView.repaint();}
-        if(ticks%150==0) {publishFeed();save();if(engine.audioRunning)status.setText("Audio running. "+publisher.getStatus(),dontSendNotification);}
+        if(ticks%10==0) refill();
+        if(ticks%150==0) {publishFeed();save();if(engine.audioRunning&&!starved)status.setText("Audio running. "+publisher.getStatus(),dontSendNotification);}
         audio.setButtonText(engine.audioRunning?"Audio running":"Start audio");
         onAir.setText(!engine.audioRunning?"AUDIO STOPPED":engine.remoteOn?(engine.fadePosition<1?"FADING TO REMOTE":"REMOTE SELECTED"):(engine.fadePosition>0?"FADING TO LOCAL":"LOCAL SELECTED"),dontSendNotification);
         local.setToggleState(!engine.remoteOn,dontSendNotification);remote.setToggleState(engine.remoteOn,dontSendNotification);
@@ -683,7 +729,8 @@ private:
     }
     std::optional<station::Track> restoreTrack(const var& v) {
         String path=v.isString()?v.toString():v["path"].toString();int cat=v.isString()?0:jlimit(0,3,int(v["category"]));
-        auto track=path.isNotEmpty()?readTrack(File(path),cat):std::optional<station::Track>();
+        if (path.isEmpty() || reservedForJournalism(File(path), cat) || StationLibraryWatcher::expired(File(path), cat, StationLibraryWatcher::today())) return {};
+        auto track=readTrack(File(path),cat);
         if(track){track->slot=uint64_t(jmax(int64(0),int64(v["slot"])));if(!track->slot)track->slot=playlist.nextSlot++;playlist.nextSlot=std::max(playlist.nextSlot,track->slot+1);}
         return track;
     }
@@ -704,18 +751,48 @@ private:
     }
     void restore() {
         auto data=JSON::parse(preferences());
-        if(auto* paths=data["folders"].getArray())for(int i=0;i<jmin(4,paths->size());++i)if((*paths)[i].toString().isNotEmpty()){folders[i]=File((*paths)[i]);scan(i);}
-        if(auto* files=data["queue"].getArray())for(auto& f:*files)if(auto t=restoreTrack(f))playlist.upcoming.push_back(*t);
-        playlist.protectedPrefix=jlimit(0,int(playlist.upcoming.size()),data.hasProperty("protectedPrefix")?int(data["protectedPrefix"]):int(playlist.upcoming.size()));
+        if (auto* paths = data["folders"].getArray()) {
+            for (int i = 0; i < jmin(4, paths->size()); ++i)
+                if ((*paths)[i].toString().isNotEmpty()) folders[i] = File((*paths)[i]);
+            for (int i = 0; i < 4; ++i) if (folders[i] != File()) scan(i);
+        }
+        if (auto* files = data["queue"].getArray()) {
+            const int pinned = data.hasProperty("protectedPrefix") ? int(data["protectedPrefix"]) : files->size();
+            for (int i = 0; i < files->size(); ++i) if (auto t = restoreTrack((*files)[i])) {
+                playlist.upcoming.push_back(*t);
+                if (i < pinned) ++playlist.protectedPrefix;
+            }
+        }
         if(auto* cs=data["cadences"].getArray())for(int i=0;i<jmin(3,cs->size());++i){rules[i].mode.setSelectedId(jlimit(1,3,int((*cs)[i]["mode"])),dontSendNotification);rules[i].amount.setValue(jmax(1.0,double((*cs)[i]["amount"])),dontSendNotification);}
         if(auto* counts=data["musicCounts"].getArray())for(int i=0;i<jmin(3,counts->size());++i)playlist.consumed.music[i]=jmax(0,int((*counts)[i]));
         if(auto* elapsed=data["elapsedSeconds"].getArray())for(int i=0;i<jmin(3,elapsed->size());++i)playlist.consumed.seconds[i]=jmax(0.0,double((*elapsed)[i]));
-        if(auto* bags=data["bags"].getArray())for(int cat=0;cat<jmin(4,bags->size());++cat)if(auto* items=(*bags)[cat].getArray())for(auto& item:*items)if(auto t=restoreTrack(item)) {
-            if(std::any_of(playlist.libraries[cat].begin(),playlist.libraries[cat].end(),[&](const station::Track& candidate){return candidate.path==t->path;}))playlist.bags[cat].push_back(*t);
+        // Reuse metadata from the launch scan. Reopening each remaining
+        // shuffle choice and linearly searching the library was quadratic.
+        if (auto* bags = data["bags"].getArray()) for (int cat = 0; cat < jmin(4, bags->size()); ++cat) {
+            std::unordered_map<std::string, const station::Track*> index;
+            for (const auto& t : playlist.libraries[cat]) index.emplace(t.path, &t);
+            if (auto* items = (*bags)[cat].getArray()) for (const auto& item : *items) {
+                const auto path = (item.isString() ? item : item["path"]).toString().toStdString();
+                auto found = index.find(path);
+                if (found != index.end()) playlist.bags[cat].push_back(*found->second);
+            }
         }
         if(auto* lasts=data["lastChosen"].getArray())for(int cat=0;cat<jmin(4,lasts->size());++cat)playlist.lastChosen[cat]=(*lasts)[cat].toString().toStdString();
         if(data.hasProperty("current"))if(auto t=restoreTrack(data["current"]))if(engine.load(File(String(t->path)))) {
             playlist.current=*t;double pos=jlimit(0.0,jmax(0.0,t->seconds-.001),double(data["position"]));engine.transport.setPosition(pos);engine.position=pos;nowPlaying.setText(String(t->title),dontSendNotification);
+        }
+        // A file can also arrive while Station Desk is closed. Compare its
+        // local Date Added with the previous save, never the recording date.
+        syncRules();
+        const double saved = double(data["feed"]["updated_at"]) / 1000.0;
+        if (saved > 0) for (int cat = 0; cat < 4; ++cat) {
+            auto& library = playlist.libraries[cat];
+            auto recent = [saved](const station::Track& t) { return t.added > saved; };
+            if (std::any_of(library.begin(), library.end(), recent)) {
+                auto all = library;
+                library.erase(std::remove_if(library.begin(), library.end(), recent), library.end());
+                playlist.refreshLibrary(cat, std::move(all), remaining());
+            }
         }
         auto restoreSlider=[&](const char* key,Slider& s){if(data.hasProperty(key))s.setValue(double(data[key]),sendNotificationSync);};
         restoreSlider("fade",crossfade);restoreSlider("local",localVolume);restoreSlider("remote",remoteVolume);restoreSlider("mic",micVolume);restoreSlider("phones",cueVolume);
@@ -742,7 +819,7 @@ private:
 class StationApplication : public JUCEApplication {
 public:
     const String getApplicationName() override {return "Station Desk";}
-    const String getApplicationVersion() override {return "0.2.4";}
+    const String getApplicationVersion() override {return "0.2.5";}
     bool moreThanOneInstanceAllowed() override {
 #if STATION_DESK_TESTS
         // Isolated test processes must not forward their command line to a running operator app.
@@ -757,8 +834,8 @@ public:
         setenv("TZ",stationZone.toRawUTF8(),1);tzset();
 #endif
         PluginHostType::jucePlugInClientCurrentWrapperType=AudioProcessor::wrapperType_Standalone;
-        if(command.startsWith("--self-test ")) {runSelfTest(File(command.fromFirstOccurrenceOf("--self-test ",false,false).unquoted()));quit();return;}
 #if STATION_DESK_TESTS
+        if(command.startsWith("--self-test ")) {runSelfTest(File(command.fromFirstOccurrenceOf("--self-test ",false,false).unquoted()));quit();return;}
         if(command.startsWith("--feature-tests ")) {
             try { setApplicationReturnValue(StationFeatureTests::run(File(command.fromFirstOccurrenceOf("--feature-tests ",false,false).unquoted()))); }
             catch (const std::exception& error) { std::cerr << "TEST ERROR " << error.what() << std::endl; setApplicationReturnValue(2); }
@@ -779,12 +856,13 @@ public:
             });
             return;
         }
-#endif
         if(command == "--smoke-test") {
             std::cout << "PASS station window constructed" << std::endl;
             Timer::callAfterDelay(1500, [this] {window.reset();std::cout << "PASS station window closed cleanly" << std::endl;quit();});
         }
+#endif
     }
+#if STATION_DESK_TESTS
     void runSelfTest(const File& tone) {
         int failures=0;
         auto check=[&](bool condition,const char* name) {std::cout<<(condition?"PASS ":"FAIL ")<<name<<std::endl;if(!condition)++failures;};
@@ -836,11 +914,12 @@ public:
         }
         setApplicationReturnValue(failures?1:0);
     }
+#endif
     void shutdown() override {window.reset();}
     void systemRequestedQuit() override {quit();}
     class Window : public DocumentWindow {
     public:
-        Window():DocumentWindow("Station Desk 0.2.4",Colour(0xff101820),DocumentWindow::allButtons) {
+        Window():DocumentWindow("Station Desk 0.2.5",Colour(0xff101820),DocumentWindow::allButtons) {
             setUsingNativeTitleBar(true);setContentOwned(new StationPanel,true);setResizable(false,false);centreWithSize(getWidth(),getHeight());setVisible(true);
         }
         void closeButtonPressed() override {JUCEApplication::getInstance()->systemRequestedQuit();}

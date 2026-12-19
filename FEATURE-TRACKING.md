@@ -6,12 +6,13 @@ This document tracks decisions and implementation status for Station Desk and th
 
 ### Ready to work on
 
-- [x] **Expire dated Journalism files.** A filename in the Journalism folder that starts with a valid `YYYY.MM.DD` date carries its expiry date. The file airs through that date; when rotation next selects it afterwards it moves to `Archive/YYYY/` outside the active Journalism folder and is skipped. The original audio and filename are kept; nothing is deleted. Implemented in Station Desk 0.2.4, replacing the 0.2.1 behavior that archived every dated file when the folder was scanned.
+- [x] **Expire dated Journalism files.** Station Desk 0.2.5 keeps valid leading `YYYY.MM.DD` dates inclusive in station time. The background watcher archives expired audio to a sibling `Archive/YYYY/` even if the rule is disabled. Queued and restored expired files are skipped. A conflict keeps both files intact and shows a warning.
 - [x] **Add output compression/mastering.** Shipped in Station Desk 0.2.0 build 9. A stereo-linked soft-knee compressor processes the complete broadcast mix, including the microphone, with persistent controls and documented defaults. **Still needed:** listen on the station setup and adjust the defaults if needed. Folder-specific processing settings are a future feature and are out of scope for this pass.
 - [x] **Fill missing artist metadata from the containing folder.** Shipped in Station Desk 0.2.0 build 6. Embedded artist metadata is preserved; the parent folder name is used when it is missing.
 - [x] **Purge expired published updates.** Now-playing expires publicly after 90 seconds without updates. History is filtered to one hour and a scheduled worker purge removes expired rows from D1 even when the broadcaster stops sending updates.
 
-- [x] **Pick up new files while running.** Implemented in Station Desk 0.2.3 (not yet built or released). Rotation folders are rechecked about every 30 seconds in the background, so files synced from another computer through iCloud Drive join the library without a relaunch. **Still needed:** build, run the native test suite, and confirm on the broadcast Mac with a real iCloud folder.
+- [x] **Pick up new files while running.** Station Desk 0.2.5 checks folders about every three seconds, requests iCloud downloads, waits for stable files and retries failed reads. The next automatic slot for that category takes the arrival. Local folder tests cover real audio playback at the next transition. **Still needed:** confirm remote iCloud delivery on the broadcast Mac.
+- [x] **Prioritize newer music.** A batch goes in newest first. For later shuffled cycles, give music added within seven days triple selection weight without repeating before exhaustion.
 
 ### Not ready to work on
 
@@ -26,7 +27,7 @@ This document tracks decisions and implementation status for Station Desk and th
 
 ## Completion checks
 
-- Journalism files stay in rotation through the date in their filename and are archived, recoverable, the next time rotation selects them after it; other filenames are unaffected.
+- Journalism files stay in rotation through the date in their filename. Background cleanup archives expired files without waiting for a scheduled turn.
 - The Journalism archive move preserves original audio and filenames and affects only files with valid `YYYY.MM.DD` prefixes whose date has passed.
 - The compressor is enabled on the broadcast mix and passes an on-air listening check for level consistency and artifacts.
 - Expired history is removed from persistent feed storage and public responses, including after publishing stops; public retention is one hour.

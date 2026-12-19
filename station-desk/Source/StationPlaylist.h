@@ -5,20 +5,23 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <ctime>
+#include <unordered_set>
+#include <unordered_map>
 #include <functional>
 #include <optional>
 #include <random>
 #include <string>
 #include <vector>
 
-// Scheduling has no audio-device or UI dependency. Queue order is authoritative:
-// rotation rules choose only new entries appended to the preview.
+// Scheduling has no audio-device or UI dependency. Operator edits are pinned.
 namespace station {
 struct Track {
     std::string path, title, artist;
     double seconds = 0;
     int category = 0;
     uint64_t slot = 0; // identifies a queue occurrence, even when the same file repeats
+    double added = 0; // local directory addition, in Unix seconds
 };
 struct Rule { int mode = 1, amount = 1; }; // off / music slots / local program minutes
 struct Counters {
@@ -73,25 +76,58 @@ public:
         libraries[category] = std::move(tracks);
         bags[category].clear();
     }
-    // Live folder refresh. Files that arrived join the current shuffle cycle at a
-    // random position and removed files leave it. Rows already in the preview and
-    // the rest of the cycle are untouched, so a refresh never reshuffles the hour.
-    void refreshLibrary(int category, std::vector<Track> tracks) {
+    // Undo only automatic choices, in reverse order. This lets new material
+    // take the next slot for its category, including when the category was
+    // previously empty. Re-project minute rules using the new durations.
+    void refreshLibrary(int category, std::vector<Track> tracks, double remainingCurrent = 0) {
+        std::unordered_set<std::string> previous;
+        for (const auto& t : libraries[category]) previous.insert(t.path);
         tracks.erase(std::remove_if(tracks.begin(), tracks.end(), [](const Track& t) {
             return t.path.empty() || !std::isfinite(t.seconds) || t.seconds <= 0;
         }), tracks.end());
-        auto contains = [](const std::vector<Track>& list, const std::string& path) {
-            return std::any_of(list.begin(), list.end(), [&](const Track& t) { return t.path == path; });
-        };
-        auto& bag = bags[category];
-        bag.erase(std::remove_if(bag.begin(), bag.end(), [&](const Track& t) {
-            return !contains(tracks, t.path);
-        }), bag.end());
-        for (const auto& t : tracks) if (!contains(libraries[category], t.path)) {
-            std::uniform_int_distribution<size_t> position(0, bag.size());
-            bag.insert(bag.begin() + std::ptrdiff_t(position(random)), t);
+        std::unordered_map<std::string, const Track*> available;
+        std::vector<Track> arrivals;
+        for (const auto& t : tracks) {
+            available.emplace(t.path, &t);
+            if (!previous.count(t.path)) arrivals.push_back(t);
         }
+        if (arrivals.empty() && previous.size() == tracks.size()) return;
+
+        while (upcoming.size() > protectedPrefix) {
+            auto& row = upcoming.back();
+            bags[row.category].push_back(std::move(row));
+            upcoming.pop_back();
+        }
+        // Small libraries may have multiple cycles preselected. Keep the
+        // first outstanding occurrence of each surviving choice, in order.
+        auto& bag = bags[category];
+        std::unordered_set<std::string> seen;
+        std::vector<Track> pending;
+        for (auto it = bag.rbegin(); it != bag.rend(); ++it) {
+            auto match = available.find(it->path);
+            if (match == available.end() || !seen.insert(it->path).second) continue;
+            pending.push_back(*match->second);
+            pending.back().slot = it->slot;
+        }
+        bag.assign(pending.rbegin(), pending.rend());
+        std::shuffle(arrivals.begin(), arrivals.end(), random);
+        std::stable_sort(arrivals.begin(), arrivals.end(), [](const Track& a, const Track& b) {
+            return a.added < b.added; // choose() pops from the back
+        });
+        for (const auto& t : arrivals) if (!seen.count(t.path)) bag.push_back(t);
         libraries[category] = std::move(tracks);
+        fill(remainingCurrent);
+    }
+    // Removing stale rows must not accidentally promote generated rows into
+    // the manually ordered prefix.
+    template<class Predicate> void discardQueued(Predicate removeRow) {
+        size_t kept = 0, index = 0;
+        upcoming.erase(std::remove_if(upcoming.begin(), upcoming.end(), [&](const Track& t) {
+            bool discard = removeRow(t);
+            if (index++ < protectedPrefix && !discard) ++kept;
+            return discard;
+        }), upcoming.end());
+        protectedPrefix = kept;
     }
     double queuedSeconds() const {
         double seconds = 0;
@@ -103,9 +139,8 @@ public:
         if (current) projected.include(*current, current->seconds);
         for (const auto& t : upcoming) projected.include(t, t.seconds);
         double seconds = std::max(0.0, remainingCurrent) + queuedSeconds();
-        // Every accepted item has positive duration, so this terminates even for
-        // very short files. A single music file can repeat to maintain continuity.
-        while (seconds < horizon) {
+        // A one-sample or corrupt clip must not allocate millions of rows.
+        while (seconds < horizon && upcoming.size() < 5000) {
             int category = 0;
             for (int i = 0; i < 3; ++i) {
                 const auto& r = rules[i];
@@ -117,7 +152,7 @@ public:
             auto chosen = choose(category);
             if (!chosen) continue; // everything left in that folder was retired; decide again
             auto t = *chosen;
-            t.slot = nextSlot++;
+            if (!t.slot) t.slot = nextSlot++;
             upcoming.push_back(t);
             projected.include(t, t.seconds);
             seconds += t.seconds;
@@ -136,7 +171,7 @@ public:
             };
             if (current) exclude(*current);
             for (const auto& t : upcoming) exclude(t);
-            std::shuffle(bags[cat].begin(), bags[cat].end(), random);
+            shuffleCycle(cat);
         }
         fill(remainingCurrent);
     }
@@ -178,13 +213,31 @@ public:
     }
 private:
     std::mt19937 random;
+    void shuffleCycle(int category) {
+        auto& bag = bags[category];
+        if (category != 0) { std::shuffle(bag.begin(), bag.end(), random); return; }
+        // Weighted sampling without replacement. Recent music gets three
+        // chances to be picked early, but every track still plays once.
+        const double cutoff = double(std::time(nullptr)) - 7 * 86400;
+        std::vector<std::pair<double, size_t>> order;
+        order.reserve(bag.size());
+        for (size_t i = 0; i < bag.size(); ++i) {
+            std::exponential_distribution<double> draw(bag[i].added >= cutoff ? 3.0 : 1.0);
+            order.emplace_back(draw(random), i);
+        }
+        std::sort(order.rbegin(), order.rend());
+        auto original = std::move(bag);
+        bag.clear();
+        bag.reserve(original.size());
+        for (const auto& entry : order) bag.push_back(std::move(original[entry.second]));
+    }
     std::optional<Track> choose(int category) {
         auto& bag = bags[category];
         auto& library = libraries[category];
         for (;;) {
             if (bag.empty()) {
                 if (library.empty()) return {};
-                bag = library; std::shuffle(bag.begin(), bag.end(), random);
+                bag = library; shuffleCycle(category);
                 if (bag.size() > 1 && bag.back().path == lastChosen[category])
                     std::swap(bag.back(), bag.front());
             }

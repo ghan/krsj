@@ -83,6 +83,8 @@ def main():
                 if ext=='ogg' and b'\x01vorbis' not in (fixtures/'tone.ogg').read_bytes()[:4096]:
                     raise RuntimeError('Ogg fixture is not Vorbis; refusing a misleading decoder test')
             env=os.environ.copy()
+            for key in ('STATION_DESK_FEED_URL', 'STATION_DESK_FEED_TOKEN'):
+                env.pop(key, None)
             def isolated():
                 folder=Path(tempfile.mkdtemp(prefix='settings-',dir=temp));(folder/'test-only.marker').touch()
                 return dict(env,STATION_DESK_DATA_DIR=str(folder))
@@ -99,7 +101,10 @@ def main():
             require(feature_result,80)
             critical={'cadence.real_eof_twice_reaches_visible_promo', 'queue.folder_populates_hour_without_manual_add',
                       'queue.move_controls_change_play_order', 'queue.remote_hold_shifts_estimates_without_consuming_items',
-                      'settings.operator_protection_roundtrip', 'feed.never_exports_local_file_paths'}
+                      'settings.operator_protection_roundtrip', 'feed.never_exports_local_file_paths',
+                      'folders.real_eof_airs_live_arrival_next', 'folders.unchanged_failed_read_is_retried',
+                      'journalism.midnight_archives_nested_report_without_file_change',
+                      'journalism.expired_current_and_queue_never_restore'}
             if not critical.issubset(feature_result['passed']):raise RuntimeError('Required human-spec feature checks missing')
             require(command('legacy-audio-regressions',[binary,'--self-test',fixtures/'tone.wav'],isolated()),14)
             require(command('window-smoke',[binary,'--smoke-test'],isolated()),2)
@@ -142,7 +147,7 @@ def main():
                 mutations=[
                     ('device-preopened-regression',station,'String startAudio() {','String startAudio() {\n        if (devices.getCurrentAudioDevice()) return {};','device.start_attaches_preopened_device'),
                     ('settings-forget-local-level',station,'restoreSlider("local",localVolume);','/* mutant: forget local level */','settings.levels_roundtrip'),
-                    ('cue-leaks-program',station,'(cueRemote ? incoming : program)','(cueRemote ? program : program)','cue.remote_excludes_program_and_mic'),
+                    ('cue-leaks-program',station,'(cueRemote ? incomingLeft : processed[0])','(cueRemote ? processed[0] : processed[0])','cue.remote_excludes_program_and_mic'),
                     ('cue-overlap-protection-removed',station,'&& (cue + 1 < out || cue > out + 1)','&& true','cue.overlap_cannot_overwrite_fm'),
                     ('completion-disabled',transport,'return positionableSource != nullptr\r\n              && positionableSource->getNextReadPosition()', 'return false && positionableSource != nullptr\r\n              && positionableSource->getNextReadPosition()','playback.eof_signals_completion')]
                 originals={p:p.read_bytes() for _,p,_,_,_ in mutations}
@@ -171,7 +176,7 @@ def main():
     finally:
         report['finished']=time.strftime('%Y-%m-%dT%H:%M:%S')
         report['source_sha256']={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest()
-                                 for p in [ROOT/'Source/StationApplication.h',ROOT/'Source/StationMix.h',ROOT/'tests/StationFeatureTests.h',ROOT/'tests/StationMixTests.cpp', ROOT/'tests/run_tests.py',ROOT/'Source/StationPlaylist.h',ROOT/'Source/StationFeed.h',ROOT/'Source/StationLibrary.h',ROOT/'tests/StationPlaylistTests.cpp']}
+                                 for p in [ROOT/'Source/StationApplication.h',ROOT/'Source/StationMix.h',ROOT/'tests/StationFeatureTests.h',ROOT/'tests/StationMixTests.cpp', ROOT/'tests/run_tests.py',ROOT/'Source/StationPlaylist.h',ROOT/'Source/StationFeed.h',ROOT/'Source/StationLibrary.h',ROOT/'Source/StationCloud.mm',ROOT/'tests/StationPlaylistTests.cpp']}
         (args.results/'results.json').write_text(json.dumps(report,indent=2)+'\n')
     return 0 if report['status']=='passed' else 1
 

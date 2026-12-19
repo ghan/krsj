@@ -1,3 +1,13 @@
+## Station Desk 0.2.5
+
+**Updating the broadcast Mac** — Download the universal DMG and open it before taking a break in playback. Quit Station Desk, drag the app onto Applications, and choose Replace. Reopen Station Desk, check the 0.2.5 window title and output routing, then click **Start rotation**. Your existing settings and queue are reused. This ad hoc signed build is not notarized. macOS may require **Privacy & Security → Open Anyway**.
+
+- New audio goes into the next automatic slot for its folder. The current track finishes, scheduled inserts keep their cadence and your manual queue edits stay ahead of automation. A batch of songs goes in newest first.
+- Station Desk checks folders roughly every three seconds, requests iCloud downloads and retries failed reads. A local arrival normally needs two stable checks. iCloud transfer time is separate.
+- Music added in the last seven days has three times the selection weight early in each shuffled cycle. Each song still gets one turn per cycle.
+- Journalism stays eligible through the leading `YYYY.MM.DD` date in Pacific time. Background cleanup moves expired audio to the sibling `Archive/YYYY/` folder even when the Journalism rule is off. If the archive already contains that name, both files are preserved, the expired item is skipped, and the folder label shows a warning.
+- Expired items cannot resume after a pause or restart. Empty rotation drops the old audio source and waits for playable files. Startup reuses scanned metadata when restoring shuffle choices.
+
 ## Station Desk 0.2.4
 
 A date at the start of a Journalism file name (`YYYY.MM.DD`) is now treated as that item's expiry date. The item stays in rotation through that date, in station time. When rotation next reaches it after that, it is moved to `Archive/YYYY/` beside the Journalism folder and skipped. Files are no longer archived just for having a date in their name, and scanning a folder archives nothing. Files without a leading date never expire.
