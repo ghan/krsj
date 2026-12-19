@@ -8,7 +8,10 @@ output="$(cd "$output" && pwd)"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 codesign --verify --deep --strict "$app"
-lipo "$app/Contents/MacOS/Station Desk" -verify_arch arm64 x86_64
+# Some lipo versions parse a second architecture as a second input file.
+for arch in arm64 x86_64; do
+  lipo "$app/Contents/MacOS/Station Desk" -verify_arch "$arch"
+done
 ditto "$app" "$stage/Station Desk.app"
 ln -s /Applications "$stage/Applications"
 cp "$overlay/LICENSE" "$stage/LICENSE.txt"

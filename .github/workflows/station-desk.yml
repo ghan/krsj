@@ -81,7 +81,6 @@ jobs:
           STATION_DESK_TESTS: 'OFF'
         run: |
           bash station-desk/scripts/build.sh 2>&1 | tee .build/ci-build-release.log
-          lipo '.build/native/SonoBus_artefacts/Release/Standalone/Station Desk.app/Contents/MacOS/Station Desk' -verify_arch arm64 x86_64
       - name: Package and verify DMG
         shell: bash
         run: |
