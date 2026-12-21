@@ -4,7 +4,7 @@
 
 - The project roadmap and current feature status live in [FEATURE-TRACKING.md](FEATURE-TRACKING.md). Read it before choosing the next task.
 - The repository contains the GitHub Pages site, the macOS Station Desk app under `station-desk/`, and the Cloudflare Worker/D1 playback feed under `feed/`.
-- The static site shows now playing and one hour of history. It links to the KRSJ Google Group at `https://groups.google.com/g/krsj`. The feed worker stores and serves one hour and purges expired history hourly.
+- The static site shows now playing and one hour of history. It invites listeners to email `hi@radiosaintjohns.org` to join Discord. The feed worker stores and serves one hour and purges expired history hourly.
 - Station Desk 0.2.5 prioritizes arrivals, weights recent music and archives expired Journalism during background scans. The release validation summary is in `station-desk/tests/VALIDATION.md`. Real iCloud delivery and an on-air compressor listening check still need the broadcast Mac.
 - The user prefers Cloudflare setup guidance that follows the current UI step by step; previous instructions did not match the screen.
 

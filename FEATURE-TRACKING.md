@@ -23,7 +23,7 @@ This document tracks decisions and implementation status for Station Desk and th
 ### Ready to work on
 
 - [x] **Show now playing and the last hour of history.** Shipped on the static site. The page shows current playback and filters actual history to the previous hour; upcoming queue choices remain private. Feed storage is purged to one hour as well; see the purge item above.
-- [x] **Link the message group.** The static site links to the KRSJ Google Group at `https://groups.google.com/g/krsj`. The `/members` URL was rejected because it opened a member-list view.
+- [x] **Help listeners join Discord.** The static site invites listeners to email `hi@radiosaintjohns.org` for a Discord invite.
 
 ## Completion checks
 
@@ -32,7 +32,7 @@ This document tracks decisions and implementation status for Station Desk and th
 - The compressor is enabled on the broadcast mix and passes an on-air listening check for level consistency and artifacts.
 - Expired history is removed from persistent feed storage and public responses, including after publishing stops; public retention is one hour.
 - The site continues to display current playback and only history from the previous hour.
-- The Google Group join link opens the group's join flow with the intended membership settings.
+- Both Discord links use `mailto:hi@radiosaintjohns.org`.
 
 ## Related implementation notes
 
